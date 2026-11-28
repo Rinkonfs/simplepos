@@ -5,19 +5,19 @@ namespace App\Http\Controllers;
 use App\Imports\ProductsImport;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductBatch;
+use App\Models\ProductImage;
 use App\Models\StockMovement;
 use App\Models\Vendor;
 use Illuminate\Http\Request;
-use Maatwebsite\Excel\Facades\Excel;
-use App\Models\ProductBatch;
 use Illuminate\Support\Facades\Schema;
-
+use Maatwebsite\Excel\Facades\Excel;
 
 class ProductController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Product::with(['category:id,name', 'vendor:id,name', 'batches'])
+        $query = Product::with(['category:id,name', 'vendor:id,name', 'batches', 'images'])
             ->where('is_active', true);
 
         if ($request->search) {
@@ -40,6 +40,7 @@ class ProductController extends Controller
             'vendor_id' => 'nullable|exists:vendors,id',
             'sku' => 'required|string',
             'name' => 'required|string',
+            'description' => 'nullable|string',
             'unit' => 'nullable|in:pcs,kg,liter',
             'cost_price' => 'required|numeric|min:0',
             'sell_price' => 'required|numeric|min:0',
@@ -48,7 +49,8 @@ class ProductController extends Controller
             'max_purchase_qty' => 'nullable|numeric|min:0.01',
             'bulk_min_qty' => 'nullable|numeric|min:0.01',
             'bulk_price' => 'nullable|numeric|min:0',
-            'image' => 'nullable|image|max:2048',
+            'image' => 'nullable|image|max:10240',
+            'images.*' => 'nullable|image|max:10240',
         ]);
 
         $imageUrl = null;
@@ -58,7 +60,7 @@ class ProductController extends Controller
         }
 
         $fields = [
-            'category_id', 'vendor_id', 'name', 'unit', 'cost_price', 'sell_price',
+            'category_id', 'vendor_id', 'name', 'description', 'unit', 'cost_price', 'sell_price',
             'low_stock_alert', 'max_purchase_qty', 'bulk_min_qty', 'bulk_price',
         ];
 
@@ -71,6 +73,13 @@ class ProductController extends Controller
             }
             $existing->update($updateData);
 
+            if ($request->hasFile('images')) {
+                foreach ($request->file('images') as $imgFile) {
+                    $path = $imgFile->store('products', 'public');
+                    $existing->images()->create(['image_url' => asset('storage/' . $path)]);
+                }
+            }
+
             if ($qtyToAdd > 0) {
                 $existing->increment('stock_qty', $qtyToAdd);
                 StockMovement::create([
@@ -82,7 +91,7 @@ class ProductController extends Controller
                 ]);
             }
 
-            return response()->json($existing->load(['category:id,name', 'vendor:id,name', 'batches']), 200);
+            return response()->json($existing->load(['category:id,name', 'vendor:id,name', 'batches', 'images']), 200);
         }
 
         $data = $request->only(array_merge($fields, ['sku', 'stock_qty']));
@@ -94,6 +103,13 @@ class ProductController extends Controller
 
         $product = Product::create($data);
 
+        if ($request->hasFile('images')) {
+            foreach ($request->file('images') as $imgFile) {
+                $path = $imgFile->store('products', 'public');
+                $product->images()->create(['image_url' => asset('storage/' . $path)]);
+            }
+        }
+
         if ($product->stock_qty > 0) {
             StockMovement::create([
                 'product_id' => $product->id,
@@ -104,7 +120,7 @@ class ProductController extends Controller
             ]);
         }
 
-        return response()->json($product->load(['category:id,name', 'vendor:id,name', 'batches']), 201);
+        return response()->json($product->load(['category:id,name', 'vendor:id,name', 'batches', 'images']), 201);
     }
 
     public function update(Request $request, Product $product)
@@ -114,6 +130,7 @@ class ProductController extends Controller
             'vendor_id' => 'nullable|exists:vendors,id',
             'sku' => 'required|unique:products,sku,' . $product->id,
             'name' => 'required|string',
+            'description' => 'nullable|string',
             'unit' => 'nullable|in:pcs,kg,liter',
             'cost_price' => 'required|numeric|min:0',
             'sell_price' => 'required|numeric|min:0',
@@ -123,6 +140,7 @@ class ProductController extends Controller
             'bulk_min_qty' => 'nullable|numeric|min:0.01',
             'bulk_price' => 'nullable|numeric|min:0',
             'image' => 'nullable|image|max:2048',
+            'images.*' => 'nullable|image|max:2048',
         ]);
 
         if ($request->hasFile('image')) {
@@ -132,6 +150,13 @@ class ProductController extends Controller
 
         $diff = (float) $data['stock_qty'] - (float) $product->stock_qty;
         $product->update($data);
+
+        if ($request->hasFile('images')) {
+            foreach ($request->file('images') as $imgFile) {
+                $path = $imgFile->store('products', 'public');
+                $product->images()->create(['image_url' => asset('storage/' . $path)]);
+            }
+        }
 
         if ($diff != 0) {
             StockMovement::create([
@@ -143,7 +168,13 @@ class ProductController extends Controller
             ]);
         }
 
-        return response()->json($product->load(['category:id,name', 'vendor:id,name', 'batches']));
+        return response()->json($product->load(['category:id,name', 'vendor:id,name', 'batches', 'images']));
+    }
+
+    public function destroyImage(ProductImage $productImage)
+    {
+        $productImage->delete();
+        return response()->json(['message' => 'Image deleted']);
     }
 
     public function addBatch(Request $request, Product $product)
@@ -166,12 +197,13 @@ class ProductController extends Controller
             'reference' => "Batch: {$data['label']}",
         ]);
 
-        return response()->json($product->load(['category:id,name', 'vendor:id,name', 'batches']), 201);
+        return response()->json($product->load(['category:id,name', 'vendor:id,name', 'batches', 'images']), 201);
     }
 
     public function destroy(Product $product)
     {
         Schema::disableForeignKeyConstraints();
+        $product->images()->delete();
         $product->batches()->delete();
         $product->movements()->delete();
         $product->delete();
@@ -179,9 +211,11 @@ class ProductController extends Controller
 
         return response()->json(['message' => 'Product deleted']);
     }
+
     public function destroyAll()
     {
         Schema::disableForeignKeyConstraints();
+        ProductImage::query()->delete();
         ProductBatch::query()->delete();
         StockMovement::query()->delete();
         Product::query()->delete();
@@ -208,7 +242,6 @@ class ProductController extends Controller
                 return response()->json(['message' => 'CSV file is empty'], 422);
             }
 
-            // Strip UTF-8 BOM, trim, lowercase, and convert spaces to underscores
             $header = array_map(function ($h) {
                 $h = preg_replace('/^\xEF\xBB\xBF/', '', $h);
                 return str_replace(' ', '_', strtolower(trim($h)));

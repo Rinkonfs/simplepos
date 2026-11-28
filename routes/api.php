@@ -3,6 +3,7 @@
 use App\Http\Controllers\{
     AccountingController,
     AuthController,
+    BackupController,
     CategoryController,
     DiscountCodeController,
     OrderController,
@@ -11,8 +12,7 @@ use App\Http\Controllers\{
     ReportController,
     SettingController,
     StockMovementController,
-    VendorController,
-    BackupController
+    VendorController
 };
 use Illuminate\Support\Facades\Route;
 
@@ -52,13 +52,16 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/products/bulk-upload', [ProductController::class, 'bulkUpload']);
         Route::post('/products/{product}', [ProductController::class, 'update']);
         Route::post('/products/{product}/batches', [ProductController::class, 'addBatch']);
+        Route::delete('/product-images/{productImage}', [ProductController::class, 'destroyImage']);
         Route::patch('/orders/{order}/status', [OrderController::class, 'updateStatus']);
+        Route::post('/orders/{order}/refund', [OrderController::class, 'refund']);
     });
 
     // Super Admin ONLY
     Route::middleware('role:super_admin')->group(function () {
+        Route::delete('/products-all', [ProductController::class, 'destroyAll']);
         Route::delete('/products/{product}', [ProductController::class, 'destroy']);
-Route::delete('/products-all', [ProductController::class, 'destroyAll']);
+
         Route::get('/stock-movements', [StockMovementController::class, 'index']);
         Route::put('/stock-movements/{stockMovement}', [StockMovementController::class, 'update']);
         Route::delete('/stock-movements/{stockMovement}', [StockMovementController::class, 'destroy']);
@@ -72,6 +75,7 @@ Route::delete('/products-all', [ProductController::class, 'destroyAll']);
         Route::put('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update']);
         Route::patch('/purchase-orders/{purchaseOrder}/status', [PurchaseOrderController::class, 'updateStatus']);
         Route::post('/purchase-orders/{purchaseOrder}/pay', [PurchaseOrderController::class, 'recordPayment']);
+        Route::delete('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'destroy']);
 
         Route::get('/accounting/summary', [AccountingController::class, 'summary']);
 
@@ -83,7 +87,12 @@ Route::delete('/products-all', [ProductController::class, 'destroyAll']);
         Route::post('/discount-codes', [DiscountCodeController::class, 'store']);
         Route::delete('/discount-codes/{discountCode}', [DiscountCodeController::class, 'destroy']);
 
+        Route::get('/settings/full', [SettingController::class, 'adminIndex']);
         Route::put('/settings', [SettingController::class, 'update']);
+
+        Route::get('/backup/export', [BackupController::class, 'exportAll']);
+        Route::post('/backup/import', [BackupController::class, 'importAll']);
+        Route::delete('/backup/wipe-data', [BackupController::class, 'wipeAllDataExceptUsers']);
 
         Route::get('/reports/dashboard', [ReportController::class, 'dashboard']);
         Route::get('/reports/excel', [ReportController::class, 'exportExcel']);
@@ -94,12 +103,10 @@ Route::delete('/products-all', [ProductController::class, 'destroyAll']);
         Route::post('/users/bulk-import', [AuthController::class, 'bulkImportUsers']);
         Route::post('/users/{user}', [AuthController::class, 'updateUser']);
         Route::delete('/users/{user}', [AuthController::class, 'destroyUser']);
-        Route::get('/settings/full', [SettingController::class, 'adminIndex']);
-        Route::get('/backup/export', [BackupController::class, 'exportAll']);
-        Route::post('/backup/import', [BackupController::class, 'importAll']);
-        Route::delete('/backup/wipe-data', [BackupController::class, 'wipeAllDataExceptUsers']);
         Route::delete('/users-all', [AuthController::class, 'destroyAllUsers']);
-        Route::delete('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'destroy']);
+        Route::get('/accounting/excel', [AccountingController::class, 'exportExcel']);
+Route::get('/accounting/pdf', [AccountingController::class, 'exportPdf']);
+Route::post('/accounting/entries', [AccountingController::class, 'storeEntry']);
+Route::delete('/accounting/entries/{accountingEntry}', [AccountingController::class, 'destroyEntry']);
     });
-
 });

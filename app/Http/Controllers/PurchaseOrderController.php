@@ -12,6 +12,10 @@ class PurchaseOrderController extends Controller
 {
     public function index()
     {
+        PurchaseOrder::whereNull('public_token')->each(function ($po) {
+            $po->update(['public_token' => Str::random(32)]);
+        });
+
         return response()->json(
             PurchaseOrder::with(['vendor', 'items.product:id,sku,name,unit', 'payments'])
                 ->latest()

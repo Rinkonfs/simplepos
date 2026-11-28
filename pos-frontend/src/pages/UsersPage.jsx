@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Trash2, Edit2 } from "lucide-react";
 import api from "../api/axios";
 import { useStore } from "../context/StoreContext";
+import { compressImage } from "../utils/compressImage";
 
 const DEFAULT_AVATAR = "https://placehold.co/80x80/e2e8f0/64748b?text=User";
 
@@ -34,9 +35,14 @@ export default function UsersPage() {
         e.preventDefault();
         try {
             const fd = new FormData();
-            Object.entries(form).forEach(([k, v]) => {
-                if (v !== null && v !== "") fd.append(k, v);
-            });
+            for (const [k, v] of Object.entries(form)) {
+                if (k === "photo") {
+                    if (v)
+                        fd.append("photo", await compressImage(v, 500, 0.75));
+                } else if (v !== null && v !== "") {
+                    fd.append(k, v);
+                }
+            }
 
             if (editingId) {
                 await api.post(`/users/${editingId}`, fd, {
@@ -154,7 +160,6 @@ export default function UsersPage() {
                     className="p-2 border rounded-xl text-xs"
                 />
 
-                {/* Optional Fields (unlocked in Settings) */}
                 {currency.enable_grade_class && (
                     <input
                         placeholder="Grade / Class"

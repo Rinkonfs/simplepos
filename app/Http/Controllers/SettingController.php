@@ -14,6 +14,7 @@ class SettingController extends Controller
         return response()->json([
             'currency_symbol' => $s['currency_symbol'] ?? '$',
             'currency_code' => $s['currency_code'] ?? 'USD',
+            'tax_rate' => (float) ($s['tax_rate'] ?? 0),
             'enable_grade_class' => ($s['enable_grade_class'] ?? '0') === '1',
             'enable_student_id' => ($s['enable_student_id'] ?? '0') === '1',
             'enable_card_number' => ($s['enable_card_number'] ?? '0') === '1',
@@ -27,6 +28,7 @@ class SettingController extends Controller
         return response()->json([
             'currency_symbol' => $s['currency_symbol'] ?? '$',
             'currency_code' => $s['currency_code'] ?? 'USD',
+            'tax_rate' => (float) ($s['tax_rate'] ?? 0),
             'enable_grade_class' => ($s['enable_grade_class'] ?? '0') === '1',
             'enable_student_id' => ($s['enable_student_id'] ?? '0') === '1',
             'enable_card_number' => ($s['enable_card_number'] ?? '0') === '1',
@@ -53,6 +55,7 @@ class SettingController extends Controller
         $data = $request->validate([
             'currency_symbol' => 'required|string|max:10',
             'currency_code' => 'required|string|max:10',
+            'tax_rate' => 'nullable|numeric|min:0|max:100',
             'enable_grade_class' => 'nullable|boolean',
             'enable_student_id' => 'nullable|boolean',
             'enable_card_number' => 'nullable|boolean',
@@ -77,13 +80,13 @@ class SettingController extends Controller
         }
 
         $strings = [
-            'currency_symbol', 'currency_code',
+            'currency_symbol', 'currency_code', 'tax_rate',
             'mail_host', 'mail_port', 'mail_username', 'mail_password', 'mail_encryption', 'mail_from_address', 'mail_from_name',
             'sms_provider', 'sms_api_url', 'sms_api_key', 'sms_sender_id',
         ];
         foreach ($strings as $k) {
             if (array_key_exists($k, $data)) {
-                Setting::updateOrCreate(['key' => $k], ['value' => $data[$k] ?? '']);
+                Setting::updateOrCreate(['key' => $k], ['value' => (string) ($data[$k] ?? '')]);
             }
         }
 

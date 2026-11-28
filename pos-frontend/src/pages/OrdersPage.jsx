@@ -52,6 +52,25 @@ export default function OrdersPage({ user }) {
         fetchProducts(true);
     };
 
+    const refundOrder = async (o) => {
+        const amt = window.prompt(
+            `Refund amount (Max: ${sym}${o.total_amount})`,
+            o.total_amount,
+        );
+        if (!amt || Number(amt) <= 0) return;
+        try {
+            await api.post(`/orders/${o.id}/refund`, {
+                refund_amount: Number(amt),
+                status: "refunded",
+            });
+            notify("Order refunded and stock restored!", "success");
+            loadOrders();
+            fetchProducts(true);
+        } catch (err) {
+            notify(err.response?.data?.message || "Refund failed", "error");
+        }
+    };
+
     const cancelOrder = async (id) => {
         if (!window.confirm("Cancel this order?")) return;
         try {
@@ -70,6 +89,7 @@ export default function OrdersPage({ user }) {
         if (!window.confirm("Delete this order?")) return;
         try {
             await api.delete(`/orders/${id}`);
+            notify("Order deleted!", "success");
             loadOrders();
             fetchProducts(true);
         } catch (err) {
@@ -173,10 +193,9 @@ export default function OrdersPage({ user }) {
     };
 
     const selectAllAccepted = () => {
-        const acceptedIds = filtered
-            .filter((o) => o.status === "accepted")
-            .map((o) => o.id);
-        setSelectedIds(acceptedIds);
+        setSelectedIds(
+            filtered.filter((o) => o.status === "accepted").map((o) => o.id),
+        );
     };
 
     const badge = (status) => {
@@ -188,6 +207,8 @@ export default function OrdersPage({ user }) {
             completed: "bg-emerald-100 text-emerald-700",
             rejected: "bg-red-100 text-red-700",
             cancelled: "bg-slate-200 text-slate-700",
+            refunded: "bg-rose-100 text-rose-700",
+            chargeback: "bg-rose-200 text-rose-800",
         };
         return map[status] || "bg-slate-100 text-slate-600";
     };
@@ -198,7 +219,7 @@ export default function OrdersPage({ user }) {
         const rows = o.items
             .map(
                 (i) =>
-                    `<tr><td>${i.product?.name} × ${i.quantity}</td><td style="text-align:right">${sym}${i.subtotal}</td></tr>`,
+                    `<tr><td>${i.product?.name || "Item"} × ${i.quantity}</td><td style="text-align:right">${sym}${i.subtotal}</td></tr>`,
             )
             .join("");
         return `
@@ -211,6 +232,7 @@ export default function OrdersPage({ user }) {
         <p>Payment: ${formatPayment(o.payment_method)} (${(o.payment_status || "unpaid").toUpperCase()})</p>
         <table>${rows}</table>
         ${Number(o.discount_amount) > 0 ? `<div class="row"><span>Discount (${o.discount_code})</span><span>-${sym}${o.discount_amount}</span></div>` : ""}
+        ${Number(o.tax_amount) > 0 ? `<div class="row"><span>Tax / VAT</span><span>${sym}${o.tax_amount}</span></div>` : ""}
         ${Number(o.adjustment_amount) !== 0 ? `<div class="row"><span>Adjustment</span><span>${sym}${o.adjustment_amount}</span></div>` : ""}
         <div class="total"><span>Total</span><span>${sym}${o.total_amount}</span></div>
       </div>
@@ -221,8 +243,13 @@ export default function OrdersPage({ user }) {
         if (!orderList.length) return;
         const body = orderList.map(buildInvoiceHtml).join("");
         const win = window.open("", "_blank", "width=450,height=650");
+        if (!win) {
+            notify("Please allow pop-ups to print invoices.", "error");
+            return;
+        }
+        win.document.open();
         win.document.write(`
-      <html><head><title>Invoices</title>
+      <!DOCTYPE html><html><head><title>Invoices</title>
       <style>
         body { font-family: sans-serif; margin: 0; font-size: 13px; }
         .invoice-page { padding: 20px; page-break-after: always; }
@@ -234,9 +261,13 @@ export default function OrdersPage({ user }) {
         .row { display: flex; justify-content: space-between; margin-bottom: 4px; }
         .total { font-weight: bold; font-size: 16px; border-top: 2px solid #000; padding-top: 8px; display: flex; justify-content: space-between; }
       </style></head>
-      <body>${body}<script>window.onload=()=>{window.print();window.close()}</script></body></html>
+      <body>${body}</body></html>
     `);
         win.document.close();
+        setTimeout(() => {
+            win.focus();
+            win.print();
+        }, 250);
     };
 
     const shareInvoice = (o) => {
@@ -248,14 +279,13 @@ export default function OrdersPage({ user }) {
                         `- ${i.product?.name} x${i.quantity}: ${sym}${i.subtotal}`,
                 )
                 .join("\n");
-        if (navigator.share) {
+        if (navigator.share)
             navigator.share({ title: `Invoice ${o.order_number}`, text });
-        } else {
+        else
             window.open(
                 `https://wa.me/?text=${encodeURIComponent(text)}`,
                 "_blank",
             );
-        }
     };
 
     return (
@@ -266,7 +296,6 @@ export default function OrdersPage({ user }) {
                         ? t("my_orders")
                         : t("order_management")}
                 </h1>
-
                 {isStaff && (
                     <div className="flex flex-wrap gap-2">
                         <button
@@ -303,7 +332,6 @@ export default function OrdersPage({ user }) {
                 )}
             </div>
 
-            {/* Filters with Date Range */}
             <div className="bg-white p-4 rounded-2xl border grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 <input
                     placeholder="Search Order # or Customer..."
@@ -326,6 +354,7 @@ export default function OrdersPage({ user }) {
                     <option value="completed">{t("completed")}</option>
                     <option value="rejected">{t("rejected")}</option>
                     <option value="cancelled">Cancelled</option>
+                    <option value="refunded">Refunded</option>
                 </select>
                 <select
                     value={channelFilter}
@@ -392,7 +421,6 @@ export default function OrdersPage({ user }) {
                                         </div>
                                     </div>
                                 </div>
-
                                 <div className="flex items-center gap-2">
                                     <span className="flex items-center gap-1 text-xs bg-slate-100 px-2.5 py-1 rounded-full font-medium">
                                         {o.delivery_type === "delivery" ? (
@@ -429,7 +457,7 @@ export default function OrdersPage({ user }) {
                                         className="flex justify-between"
                                     >
                                         <span>
-                                            {item.product?.name} ×{" "}
+                                            {item.product?.name || "Item"} ×{" "}
                                             {item.quantity}
                                         </span>
                                         <span className="font-medium">
@@ -449,6 +477,15 @@ export default function OrdersPage({ user }) {
                                         </span>
                                     </div>
                                 )}
+                                {Number(o.tax_amount) > 0 && (
+                                    <div className="flex justify-between text-xs text-slate-500">
+                                        <span>Tax / VAT</span>
+                                        <span>
+                                            {sym}
+                                            {o.tax_amount}
+                                        </span>
+                                    </div>
+                                )}
                                 {Number(o.adjustment_amount) !== 0 && (
                                     <div className="flex justify-between text-xs text-slate-500">
                                         <span>Adjustment</span>
@@ -465,7 +502,6 @@ export default function OrdersPage({ user }) {
                                     {t("total")}: {sym}
                                     {o.total_amount}
                                 </div>
-
                                 <div className="flex flex-wrap gap-2">
                                     <button
                                         onClick={() => setInvoiceOrder(o)}
@@ -474,7 +510,6 @@ export default function OrdersPage({ user }) {
                                         <Printer className="w-3.5 h-3.5" />{" "}
                                         Invoice
                                     </button>
-
                                     {canEdit && (
                                         <button
                                             onClick={() =>
@@ -496,7 +531,6 @@ export default function OrdersPage({ user }) {
                                             Edit
                                         </button>
                                     )}
-
                                     {canCancel && (
                                         <button
                                             onClick={() => cancelOrder(o.id)}
@@ -506,7 +540,6 @@ export default function OrdersPage({ user }) {
                                             Order
                                         </button>
                                     )}
-
                                     {canDelete && (
                                         <button
                                             onClick={() => deleteOrder(o.id)}
@@ -516,7 +549,14 @@ export default function OrdersPage({ user }) {
                                             Delete
                                         </button>
                                     )}
-
+                                    {isStaff && o.status === "completed" && (
+                                        <button
+                                            onClick={() => refundOrder(o)}
+                                            className="px-3 py-1.5 bg-rose-50 text-rose-600 rounded-lg text-xs font-semibold hover:bg-rose-100"
+                                        >
+                                            Refund
+                                        </button>
+                                    )}
                                     {isStaff && o.status === "pending" && (
                                         <>
                                             <button
@@ -545,7 +585,6 @@ export default function OrdersPage({ user }) {
                                             </button>
                                         </>
                                     )}
-
                                     {isStaff &&
                                         o.status === "accepted" &&
                                         o.delivery_type === "delivery" && (
@@ -562,7 +601,6 @@ export default function OrdersPage({ user }) {
                                                 Ready for Delivery
                                             </button>
                                         )}
-
                                     {isStaff &&
                                         o.status === "ready_for_delivery" && (
                                             <button
@@ -578,7 +616,6 @@ export default function OrdersPage({ user }) {
                                                 Mark Shipped
                                             </button>
                                         )}
-
                                     {isStaff &&
                                         ((o.status === "accepted" &&
                                             o.delivery_type !== "delivery") ||
@@ -603,7 +640,6 @@ export default function OrdersPage({ user }) {
                 })}
             </div>
 
-            {/* Staff Edit Order Modal */}
             {editingOrder && (
                 <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
                     <form
@@ -613,7 +649,6 @@ export default function OrdersPage({ user }) {
                         <h3 className="font-bold text-lg">
                             Edit Order {editingOrder.order_number}
                         </h3>
-
                         <select
                             value={editingOrder.status}
                             onChange={(e) =>
@@ -633,7 +668,6 @@ export default function OrdersPage({ user }) {
                             <option value="completed">Completed</option>
                             <option value="rejected">Rejected</option>
                         </select>
-
                         <select
                             value={editingOrder.delivery_type}
                             onChange={(e) =>
@@ -647,7 +681,6 @@ export default function OrdersPage({ user }) {
                             <option value="pickup">Store Pickup</option>
                             <option value="delivery">Home Delivery</option>
                         </select>
-
                         {editingOrder.delivery_type === "delivery" && (
                             <textarea
                                 value={editingOrder.shipping_address || ""}
@@ -661,7 +694,6 @@ export default function OrdersPage({ user }) {
                                 placeholder="Shipping Address"
                             />
                         )}
-
                         <div className="flex gap-2">
                             <select
                                 value={addProductId}
@@ -690,7 +722,6 @@ export default function OrdersPage({ user }) {
                                 <Plus className="w-3.5 h-3.5" /> Add
                             </button>
                         </div>
-
                         <div className="space-y-2 max-h-48 overflow-y-auto border-t pt-2">
                             {editingOrder.items.map((item, idx) => (
                                 <div
@@ -730,7 +761,6 @@ export default function OrdersPage({ user }) {
                                 </div>
                             ))}
                         </div>
-
                         <div className="flex gap-2">
                             <button
                                 type="button"
@@ -750,7 +780,6 @@ export default function OrdersPage({ user }) {
                 </div>
             )}
 
-            {/* Invoice Modal */}
             {invoiceOrder && (
                 <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
                     <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4">

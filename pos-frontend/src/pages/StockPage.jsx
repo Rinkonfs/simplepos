@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import api from "../api/axios";
 import { useStore } from "../context/StoreContext";
+import { compressImage } from "../utils/compressImage";
 
 const DEFAULT_IMG = "https://placehold.co/120x120/e2e8f0/64748b?text=No+Photo";
 
@@ -23,7 +24,7 @@ export default function StockPage({ user }) {
         useStore();
     const sym = currency.currency_symbol;
 
-    const [tab, setTab] = useState("stock"); // 'stock' | 'logs'
+    const [tab, setTab] = useState("stock");
     const [vendors, setVendors] = useState([]);
     const [logs, setLogs] = useState([]);
     const [editingLog, setEditingLog] = useState(null);
@@ -31,6 +32,7 @@ export default function StockPage({ user }) {
     const [search, setSearch] = useState("");
     const [photoFilter, setPhotoFilter] = useState("all");
     const [editingId, setEditingId] = useState(null);
+    const [existingGallery, setExistingGallery] = useState([]);
     const [selectedProduct, setSelectedProduct] = useState(null);
     const [batchForm, setBatchForm] = useState({
         label: "",
@@ -44,6 +46,7 @@ export default function StockPage({ user }) {
         vendor_id: "",
         sku: "",
         name: "",
+        description: "",
         unit: "pcs",
         cost_price: "",
         sell_price: "",
@@ -53,6 +56,7 @@ export default function StockPage({ user }) {
         bulk_min_qty: "",
         bulk_price: "",
         image: null,
+        images: [],
     });
     const [file, setFile] = useState(null);
     const [message, setMessage] = useState({ text: "", type: "" });
@@ -145,7 +149,6 @@ export default function StockPage({ user }) {
         ) {
             return;
         }
-
         try {
             exportAllProducts();
             await new Promise((resolve) => setTimeout(resolve, 400));
@@ -180,6 +183,7 @@ export default function StockPage({ user }) {
             vendor_id: p.vendor_id || "",
             sku: p.sku,
             name: p.name,
+            description: p.description || "",
             unit: p.unit || "pcs",
             cost_price: p.cost_price,
             sell_price: p.sell_price,
@@ -189,16 +193,19 @@ export default function StockPage({ user }) {
             bulk_min_qty: p.bulk_min_qty || "",
             bulk_price: p.bulk_price || "",
             image: null,
+            images: [],
         });
     };
 
     const resetForm = () => {
         setEditingId(null);
+        setExistingGallery([]);
         setForm({
             category_id: "",
             vendor_id: "",
             sku: "",
             name: "",
+            description: "",
             unit: "pcs",
             cost_price: "",
             sell_price: "",
@@ -208,6 +215,7 @@ export default function StockPage({ user }) {
             bulk_min_qty: "",
             bulk_price: "",
             image: null,
+            images: [],
         });
     };
 
@@ -216,13 +224,19 @@ export default function StockPage({ user }) {
         setMessage({ text: "", type: "" });
         try {
             const fd = new FormData();
-            Object.entries(form).forEach(([k, v]) => {
+            for (const [k, v] of Object.entries(form)) {
                 if (k === "image") {
-                    if (v) fd.append("image", v);
+                    if (v) fd.append("image", await compressImage(v));
+                } else if (k === "images") {
+                    if (Array.isArray(v)) {
+                        for (const f of v) {
+                            fd.append("images[]", await compressImage(f));
+                        }
+                    }
                 } else {
                     fd.append(k, v ?? "");
                 }
-            });
+            }
 
             if (editingId) {
                 await api.post(`/products/${editingId}`, fd, {
@@ -243,6 +257,12 @@ export default function StockPage({ user }) {
                 type: "error",
             });
         }
+    };
+
+    const deleteGalleryImage = async (imgId) => {
+        await api.delete(`/product-images/${imgId}`);
+        setExistingGallery((prev) => prev.filter((i) => i.id !== imgId));
+        fetchProducts(true);
     };
 
     const handleAddBatch = async (e) => {
@@ -666,6 +686,18 @@ export default function StockPage({ user }) {
                                         Unit: Liters (liter)
                                     </option>
                                 </select>
+                                <textarea
+                                    placeholder="Product Description (optional)"
+                                    value={form.description}
+                                    onChange={(e) =>
+                                        setForm({
+                                            ...form,
+                                            description: e.target.value,
+                                        })
+                                    }
+                                    className="p-2.5 border rounded-xl text-sm bg-slate-50 sm:col-span-2"
+                                    rows={2}
+                                />
                                 <input
                                     required
                                     type="number"
@@ -766,7 +798,10 @@ export default function StockPage({ user }) {
                                         className="p-2.5 border rounded-xl text-sm bg-slate-50"
                                     />
                                 </div>
-                                <div className="sm:col-span-2">
+                                <div>
+                                    <label className="block text-xs text-slate-500 mb-1">
+                                        Main Photo
+                                    </label>
                                     <input
                                         type="file"
                                         accept="image/*"
@@ -776,9 +811,55 @@ export default function StockPage({ user }) {
                                                 image: e.target.files[0],
                                             })
                                         }
-                                        className="w-full text-sm border rounded-xl p-2 bg-slate-50"
+                                        className="w-full text-xs border rounded-xl p-2 bg-slate-50"
                                     />
                                 </div>
+                                <div>
+                                    <label className="block text-xs text-slate-500 mb-1">
+                                        Gallery Photos (multiple)
+                                    </label>
+                                    <input
+                                        type="file"
+                                        multiple
+                                        accept="image/*"
+                                        onChange={(e) =>
+                                            setForm({
+                                                ...form,
+                                                images: Array.from(
+                                                    e.target.files,
+                                                ),
+                                            })
+                                        }
+                                        className="w-full text-xs border rounded-xl p-2 bg-slate-50"
+                                    />
+                                </div>
+                                {existingGallery.length > 0 && (
+                                    <div className="sm:col-span-2 flex flex-wrap gap-2">
+                                        {existingGallery.map((img) => (
+                                            <div
+                                                key={img.id}
+                                                className="relative w-14 h-14 border rounded-lg overflow-hidden"
+                                            >
+                                                <img
+                                                    src={img.image_url}
+                                                    alt=""
+                                                    className="w-full h-full object-cover"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        deleteGalleryImage(
+                                                            img.id,
+                                                        )
+                                                    }
+                                                    className="absolute top-0 right-0 bg-red-600 text-white p-0.5 rounded-bl"
+                                                >
+                                                    <X className="w-3 h-3" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
                             <button
                                 type="submit"
@@ -946,6 +1027,9 @@ export default function StockPage({ user }) {
                                             <button
                                                 onClick={() => {
                                                     setEditingId(p.id);
+                                                    setExistingGallery(
+                                                        p.images || [],
+                                                    );
                                                     setForm({
                                                         category_id:
                                                             p.category_id || "",
@@ -953,6 +1037,8 @@ export default function StockPage({ user }) {
                                                             p.vendor_id || "",
                                                         sku: p.sku,
                                                         name: p.name,
+                                                        description:
+                                                            p.description || "",
                                                         unit: p.unit || "pcs",
                                                         cost_price:
                                                             p.cost_price,
@@ -970,6 +1056,7 @@ export default function StockPage({ user }) {
                                                         bulk_price:
                                                             p.bulk_price || "",
                                                         image: null,
+                                                        images: [],
                                                     });
                                                 }}
                                                 className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"
@@ -1026,6 +1113,11 @@ export default function StockPage({ user }) {
                                 </p>
                             </div>
                         </div>
+                        {selectedProduct.description && (
+                            <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl">
+                                {selectedProduct.description}
+                            </p>
+                        )}
 
                         <div className="border-t pt-3 space-y-2">
                             <div className="text-xs font-bold text-slate-600">

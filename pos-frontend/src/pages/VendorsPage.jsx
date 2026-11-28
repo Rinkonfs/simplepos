@@ -13,6 +13,8 @@ import {
     List,
     ChevronLeft,
     ChevronRight,
+    MoreVertical,
+    Copy,
 } from "lucide-react";
 import api from "../api/axios";
 import { useStore } from "../context/StoreContext";
@@ -29,6 +31,7 @@ export default function VendorsPage() {
 
     const [vendors, setVendors] = useState([]);
     const [posList, setPosList] = useState([]);
+    const [openMenuId, setOpenMenuId] = useState(null);
 
     const [editingVendorId, setEditingVendorId] = useState(null);
     const [vForm, setVForm] = useState({
@@ -122,6 +125,7 @@ export default function VendorsPage() {
     };
 
     const startEditPO = (po) => {
+        setOpenMenuId(null);
         setEditingPoId(po.id);
         setPoForm({
             vendor_id: po.vendor_id,
@@ -135,6 +139,7 @@ export default function VendorsPage() {
     };
 
     const deletePO = async (id) => {
+        setOpenMenuId(null);
         if (!window.confirm("Delete this Purchase Order?")) return;
         try {
             await api.delete(`/purchase-orders/${id}`);
@@ -174,13 +179,17 @@ export default function VendorsPage() {
         `${window.location.origin}/po/${po.public_token}`;
 
     const sendEmailPO = (po) => {
+        const due = Math.max(
+            0,
+            Number(po.total_amount) - Number(po.paid_amount),
+        ).toFixed(2);
         const lines = po.items
             .map(
                 (i) =>
                     `- ${i.product?.name} (SKU: ${i.product?.sku}) | Qty: ${i.quantity} ${i.product?.unit || "pcs"} | Cost: ${sym}${i.cost_price} | Subtotal: ${sym}${i.subtotal}`,
             )
             .join("\n");
-        const body = `Hello ${po.vendor?.name},\n\nPO Number: ${po.po_number}\nDate: ${new Date(po.created_at).toLocaleString()}\n\nItems:\n${lines}\n\nTotal: ${sym}${po.total_amount}\n\nThank you!`;
+        const body = `Hello ${po.vendor?.name},\n\nPO Number: ${po.po_number}\nDate: ${new Date(po.created_at).toLocaleString()}\n\nItems:\n${lines}\n\nTotal: ${sym}${po.total_amount}\nPaid: ${sym}${po.paid_amount}\nDue Amount: ${sym}${due}\n\nThank you!`;
         window.open(
             `mailto:${po.vendor?.email || ""}?subject=${encodeURIComponent(`Purchase Order ${po.po_number}`)}&body=${encodeURIComponent(body)}`,
         );
@@ -188,6 +197,7 @@ export default function VendorsPage() {
     };
 
     const sendWhatsAppPO = (po) => {
+        setOpenMenuId(null);
         const target = (
             po.vendor?.whatsapp_number ||
             po.vendor?.phone ||
@@ -208,7 +218,7 @@ export default function VendorsPage() {
         if (po.status === "draft") updatePOStatus(po.id, "sent");
     };
 
-    const printA4Invoice = (po) => {
+    const printInvoice = (po) => {
         const itemRows = po.items
             .map(
                 (i) =>
@@ -223,7 +233,7 @@ export default function VendorsPage() {
                   )
                   .join("")
             : `<tr><td colspan="5" style="text-align:center;color:#777">No payments recorded yet</td></tr>`;
-        const balance = Math.max(
+        const due = Math.max(
             0,
             Number(po.total_amount) - Number(po.paid_amount),
         ).toFixed(2);
@@ -231,7 +241,7 @@ export default function VendorsPage() {
         const win = window.open("", "_blank", "width=900,height=1000");
         if (!win) {
             notify(
-                "Please allow pop-ups in your browser to print the A4 Invoice.",
+                "Please allow pop-ups in your browser to print the invoice.",
                 "error",
             );
             return;
@@ -263,7 +273,7 @@ export default function VendorsPage() {
       <table class="totals">
         <tr><td>Total Amount</td><td class="r">${sym}${po.total_amount}</td></tr>
         <tr><td>Total Paid</td><td class="r" style="color:#059669">${sym}${po.paid_amount}</td></tr>
-        <tr class="grand"><td>Balance Due</td><td class="r" style="color:#dc2626">${sym}${balance}</td></tr>
+        <tr class="grand"><td>Due Amount</td><td class="r" style="color:#dc2626">${sym}${due}</td></tr>
       </table>
       <h3>Payment History</h3>
       <table><thead><tr><th>Date & Time</th><th>Method</th><th>Reference</th><th>Note</th><th class="r">Amount</th></tr></thead><tbody>${payRows}</tbody></table>
@@ -837,7 +847,13 @@ export default function VendorsPage() {
                                             <span className="font-bold">
                                                 Total: {sym}
                                                 {po.total_amount} (Paid: {sym}
-                                                {po.paid_amount})
+                                                {po.paid_amount} | Due: {sym}
+                                                {Math.max(
+                                                    0,
+                                                    Number(po.total_amount) -
+                                                        Number(po.paid_amount),
+                                                ).toFixed(2)}
+                                                )
                                             </span>
                                         </div>
                                     ))}
@@ -846,199 +862,270 @@ export default function VendorsPage() {
                         </div>
                     ) : (
                         <div className="space-y-3">
-                            {filteredPOs.map((po) => (
-                                <div
-                                    key={po.id}
-                                    className="bg-white p-4 rounded-2xl border space-y-3"
-                                >
-                                    <div className="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
-                                        <div>
-                                            <span className="font-bold text-indigo-600">
-                                                {po.po_number}
-                                            </span>
-                                            <span className="text-xs text-slate-500 ml-2">
-                                                {po.vendor?.name} •{" "}
-                                                {new Date(
-                                                    po.created_at,
-                                                ).toLocaleString()}
+                            {filteredPOs.map((po) => {
+                                const due = Math.max(
+                                    0,
+                                    Number(po.total_amount) -
+                                        Number(po.paid_amount),
+                                ).toFixed(2);
+                                return (
+                                    <div
+                                        key={po.id}
+                                        className="bg-white p-4 rounded-2xl border space-y-3"
+                                    >
+                                        <div className="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
+                                            <div>
+                                                <span className="font-bold text-indigo-600">
+                                                    {po.po_number}
+                                                </span>
+                                                <span className="text-xs text-slate-500 ml-2">
+                                                    {po.vendor?.name} •{" "}
+                                                    {new Date(
+                                                        po.created_at,
+                                                    ).toLocaleString()}
+                                                </span>
+                                            </div>
+                                            <span className="text-xs px-2.5 py-1 rounded-full bg-slate-100 font-semibold uppercase">
+                                                {po.status}
                                             </span>
                                         </div>
-                                        <span className="text-xs px-2.5 py-1 rounded-full bg-slate-100 font-semibold uppercase">
-                                            {po.status}
-                                        </span>
-                                    </div>
 
-                                    <div className="text-xs text-slate-600 space-y-1">
-                                        {po.items.map((i) => (
-                                            <div
-                                                key={i.id}
-                                                className="flex justify-between"
-                                            >
-                                                <span>
-                                                    {i.product?.name} ×{" "}
-                                                    {i.quantity}{" "}
-                                                    {i.product?.unit}
-                                                </span>
-                                                <span>
-                                                    {sym}
-                                                    {i.subtotal}
-                                                </span>
-                                            </div>
-                                        ))}
-                                    </div>
+                                        <div className="text-xs text-slate-600 space-y-1">
+                                            {po.items.map((i) => (
+                                                <div
+                                                    key={i.id}
+                                                    className="flex justify-between"
+                                                >
+                                                    <span>
+                                                        {i.product?.name} ×{" "}
+                                                        {i.quantity}{" "}
+                                                        {i.product?.unit}
+                                                    </span>
+                                                    <span>
+                                                        {sym}
+                                                        {i.subtotal}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
 
-                                    {/* Payment Timeline Log */}
-                                    {po.payments && po.payments.length > 0 && (
-                                        <div className="bg-slate-50 p-3 rounded-xl border space-y-2">
-                                            <div className="text-[11px] font-bold text-slate-600 uppercase">
-                                                Payment Timeline
-                                            </div>
-                                            <div className="border-l-2 border-indigo-300 pl-3 space-y-2">
-                                                {po.payments.map((p) => (
-                                                    <div
-                                                        key={p.id}
-                                                        className="relative text-xs"
-                                                    >
-                                                        <span className="w-2 h-2 rounded-full bg-indigo-600 absolute -left-[17px] top-1" />
-                                                        <div className="font-semibold text-emerald-700">
-                                                            +{sym}
-                                                            {p.amount} via{" "}
-                                                            {p.payment_method
-                                                                .replace(
-                                                                    "_",
-                                                                    " ",
-                                                                )
-                                                                .toUpperCase()}
-                                                            {p.reference_number && (
-                                                                <span className="text-slate-500 font-normal">
-                                                                    {" "}
-                                                                    (Ref:{" "}
-                                                                    {
-                                                                        p.reference_number
-                                                                    }
-                                                                    )
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        <div className="text-[11px] text-slate-400">
-                                                            {new Date(
-                                                                p.created_at,
-                                                            ).toLocaleString()}{" "}
-                                                            {p.note &&
-                                                                `• ${p.note}`}
-                                                        </div>
+                                        {po.payments &&
+                                            po.payments.length > 0 && (
+                                                <div className="bg-slate-50 p-3 rounded-xl border space-y-2">
+                                                    <div className="text-[11px] font-bold text-slate-600 uppercase">
+                                                        Payment Timeline
                                                     </div>
-                                                ))}
+                                                    <div className="border-l-2 border-indigo-300 pl-3 space-y-2">
+                                                        {po.payments.map(
+                                                            (p) => (
+                                                                <div
+                                                                    key={p.id}
+                                                                    className="relative text-xs"
+                                                                >
+                                                                    <span className="w-2 h-2 rounded-full bg-indigo-600 absolute -left-[17px] top-1" />
+                                                                    <div className="font-semibold text-emerald-700">
+                                                                        +{sym}
+                                                                        {
+                                                                            p.amount
+                                                                        }{" "}
+                                                                        via{" "}
+                                                                        {p.payment_method
+                                                                            .replace(
+                                                                                "_",
+                                                                                " ",
+                                                                            )
+                                                                            .toUpperCase()}
+                                                                        {p.reference_number && (
+                                                                            <span className="text-slate-500 font-normal">
+                                                                                {" "}
+                                                                                (Ref:{" "}
+                                                                                {
+                                                                                    p.reference_number
+                                                                                }
+                                                                                )
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="text-[11px] text-slate-400">
+                                                                        {new Date(
+                                                                            p.created_at,
+                                                                        ).toLocaleString()}{" "}
+                                                                        {p.note &&
+                                                                            `• ${p.note}`}
+                                                                    </div>
+                                                                </div>
+                                                            ),
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            )}
+
+                                        <div className="flex flex-wrap justify-between items-center pt-2 border-t gap-2">
+                                            <div className="text-sm font-bold flex flex-wrap gap-x-3 gap-y-1">
+                                                <span>
+                                                    Total: {sym}
+                                                    {po.total_amount}
+                                                </span>
+                                                <span className="text-xs text-emerald-600 font-semibold self-center">
+                                                    Paid: {sym}
+                                                    {po.paid_amount}
+                                                </span>
+                                                <span className="text-xs text-red-600 font-semibold self-center">
+                                                    Due: {sym}
+                                                    {due}
+                                                </span>
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-1.5 relative">
+                                                <button
+                                                    onClick={() =>
+                                                        printInvoice(po)
+                                                    }
+                                                    className="px-2.5 py-1.5 bg-slate-800 text-white rounded-lg text-xs flex items-center gap-1"
+                                                >
+                                                    <Printer className="w-3.5 h-3.5" />{" "}
+                                                    Print Invoice
+                                                </button>
+                                                <button
+                                                    onClick={() =>
+                                                        sendEmailPO(po)
+                                                    }
+                                                    className="px-2.5 py-1.5 bg-slate-100 rounded-lg text-xs flex items-center gap-1 hover:bg-slate-200"
+                                                >
+                                                    <Mail className="w-3.5 h-3.5" />{" "}
+                                                    Email
+                                                </button>
+                                                {po.status !== "received" && (
+                                                    <button
+                                                        onClick={() =>
+                                                            updatePOStatus(
+                                                                po.id,
+                                                                "received",
+                                                            )
+                                                        }
+                                                        className="px-2.5 py-1.5 bg-indigo-600 text-white rounded-lg text-xs flex items-center gap-1"
+                                                    >
+                                                        <CheckCircle className="w-3.5 h-3.5" />{" "}
+                                                        Mark Delivered
+                                                    </button>
+                                                )}
+                                                {Number(due) > 0 && (
+                                                    <button
+                                                        onClick={() => {
+                                                            setPayingPo(po);
+                                                            setPayForm({
+                                                                amount: due,
+                                                                payment_method:
+                                                                    "cash",
+                                                                reference_number:
+                                                                    "",
+                                                                note: "",
+                                                            });
+                                                        }}
+                                                        className="px-2.5 py-1.5 bg-amber-500 text-white rounded-lg text-xs flex items-center gap-1"
+                                                    >
+                                                        <DollarSign className="w-3.5 h-3.5" />{" "}
+                                                        Pay
+                                                    </button>
+                                                )}
+
+                                                {/* Three-Dots Menu */}
+                                                <div className="relative">
+                                                    <button
+                                                        onClick={() =>
+                                                            setOpenMenuId(
+                                                                openMenuId ===
+                                                                    po.id
+                                                                    ? null
+                                                                    : po.id,
+                                                            )
+                                                        }
+                                                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600"
+                                                        title="More actions"
+                                                    >
+                                                        <MoreVertical className="w-4 h-4" />
+                                                    </button>
+
+                                                    {openMenuId === po.id && (
+                                                        <div className="absolute right-0 bottom-9 w-44 bg-white rounded-2xl shadow-xl border border-slate-200 p-1.5 z-40 space-y-0.5 text-xs">
+                                                            {po.status !==
+                                                                "received" && (
+                                                                <button
+                                                                    onClick={() =>
+                                                                        startEditPO(
+                                                                            po,
+                                                                        )
+                                                                    }
+                                                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 text-indigo-600 flex items-center gap-2 font-medium"
+                                                                >
+                                                                    <Edit2 className="w-3.5 h-3.5" />{" "}
+                                                                    Edit
+                                                                </button>
+                                                            )}
+                                                            <button
+                                                                onClick={() =>
+                                                                    sendWhatsAppPO(
+                                                                        po,
+                                                                    )
+                                                                }
+                                                                className="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-50 text-emerald-700 flex items-center gap-2 font-medium"
+                                                            >
+                                                                <MessageCircle className="w-3.5 h-3.5" />{" "}
+                                                                WhatsApp
+                                                            </button>
+                                                            <button
+                                                                onClick={() => {
+                                                                    setOpenMenuId(
+                                                                        null,
+                                                                    );
+                                                                    setSmsPo(
+                                                                        po,
+                                                                    );
+                                                                }}
+                                                                className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 text-blue-700 flex items-center gap-2 font-medium"
+                                                            >
+                                                                <MessageSquare className="w-3.5 h-3.5" />{" "}
+                                                                SMS
+                                                            </button>
+                                                            <button
+                                                                onClick={() => {
+                                                                    setOpenMenuId(
+                                                                        null,
+                                                                    );
+                                                                    navigator.clipboard.writeText(
+                                                                        getPublicLink(
+                                                                            po,
+                                                                        ),
+                                                                    );
+                                                                    notify(
+                                                                        "Public PO link copied!",
+                                                                        "success",
+                                                                    );
+                                                                }}
+                                                                className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-700 flex items-center gap-2 font-medium"
+                                                            >
+                                                                <Copy className="w-3.5 h-3.5" />{" "}
+                                                                Copy Link
+                                                            </button>
+                                                            <button
+                                                                onClick={() =>
+                                                                    deletePO(
+                                                                        po.id,
+                                                                    )
+                                                                }
+                                                                className="w-full text-left px-3 py-2 rounded-xl hover:bg-red-50 text-red-600 flex items-center gap-2 font-medium"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />{" "}
+                                                                Delete
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                </div>
                                             </div>
                                         </div>
-                                    )}
-
-                                    <div className="flex flex-wrap justify-between items-center pt-2 border-t gap-2">
-                                        <div className="text-sm font-bold">
-                                            Total: {sym}
-                                            {po.total_amount}{" "}
-                                            <span className="text-xs text-emerald-600 font-normal">
-                                                (Paid: {sym}
-                                                {po.paid_amount})
-                                            </span>
-                                        </div>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            <button
-                                                onClick={() =>
-                                                    printA4Invoice(po)
-                                                }
-                                                className="px-2.5 py-1.5 bg-slate-800 text-white rounded-lg text-xs flex items-center gap-1"
-                                            >
-                                                <Printer className="w-3.5 h-3.5" />{" "}
-                                                A4 Invoice
-                                            </button>
-                                            {po.status !== "received" && (
-                                                <button
-                                                    onClick={() =>
-                                                        startEditPO(po)
-                                                    }
-                                                    className="px-2.5 py-1.5 bg-indigo-50 text-indigo-600 rounded-lg text-xs flex items-center gap-1"
-                                                >
-                                                    <Edit2 className="w-3.5 h-3.5" />{" "}
-                                                    Edit
-                                                </button>
-                                            )}
-                                            <button
-                                                onClick={() => deletePO(po.id)}
-                                                className="px-2.5 py-1.5 bg-red-50 text-red-600 rounded-lg text-xs flex items-center gap-1 hover:bg-red-100"
-                                            >
-                                                <Trash2 className="w-3.5 h-3.5" />{" "}
-                                                Delete
-                                            </button>
-                                            <button
-                                                onClick={() => sendEmailPO(po)}
-                                                className="px-2.5 py-1.5 bg-slate-100 rounded-lg text-xs flex items-center gap-1"
-                                            >
-                                                <Mail className="w-3.5 h-3.5" />{" "}
-                                                Email
-                                            </button>
-                                            <button
-                                                onClick={() =>
-                                                    sendWhatsAppPO(po)
-                                                }
-                                                className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-xs flex items-center gap-1"
-                                            >
-                                                <MessageCircle className="w-3.5 h-3.5" />{" "}
-                                                WhatsApp
-                                            </button>
-                                            <button
-                                                onClick={() => setSmsPo(po)}
-                                                className="px-2.5 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-xs flex items-center gap-1"
-                                            >
-                                                <MessageSquare className="w-3.5 h-3.5" />{" "}
-                                                SMS
-                                            </button>
-                                            {po.status !== "received" && (
-                                                <button
-                                                    onClick={() =>
-                                                        updatePOStatus(
-                                                            po.id,
-                                                            "received",
-                                                        )
-                                                    }
-                                                    className="px-2.5 py-1.5 bg-indigo-600 text-white rounded-lg text-xs flex items-center gap-1"
-                                                >
-                                                    <CheckCircle className="w-3.5 h-3.5" />{" "}
-                                                    Mark Delivered
-                                                </button>
-                                            )}
-                                            {Number(po.paid_amount) <
-                                                Number(po.total_amount) && (
-                                                <button
-                                                    onClick={() => {
-                                                        const rem = (
-                                                            Number(
-                                                                po.total_amount,
-                                                            ) -
-                                                            Number(
-                                                                po.paid_amount,
-                                                            )
-                                                        ).toFixed(2);
-                                                        setPayingPo(po);
-                                                        setPayForm({
-                                                            amount: rem,
-                                                            payment_method:
-                                                                "cash",
-                                                            reference_number:
-                                                                "",
-                                                            note: "",
-                                                        });
-                                                    }}
-                                                    className="px-2.5 py-1.5 bg-amber-500 text-white rounded-lg text-xs flex items-center gap-1"
-                                                >
-                                                    <DollarSign className="w-3.5 h-3.5" />{" "}
-                                                    Pay
-                                                </button>
-                                            )}
-                                        </div>
                                     </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     )}
                 </div>

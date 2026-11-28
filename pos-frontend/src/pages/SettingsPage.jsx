@@ -31,6 +31,7 @@ export default function SettingsPage() {
     const [currForm, setCurrForm] = useState({
         currency_symbol: "$",
         currency_code: "USD",
+        tax_rate: 0,
         enable_grade_class: false,
         enable_student_id: false,
         enable_card_number: false,
@@ -257,7 +258,6 @@ export default function SettingsPage() {
 
     return (
         <div className="space-y-6">
-            {/* System, Currency, Email SMTP, & SMS Gateway Settings */}
             <form
                 onSubmit={saveSettings}
                 className="bg-white p-5 rounded-2xl border shadow-sm space-y-6"
@@ -265,7 +265,7 @@ export default function SettingsPage() {
                 <div className="space-y-4">
                     <div className="font-bold text-base flex items-center gap-2">
                         <DollarSign className="w-5 h-5 text-indigo-600" />{" "}
-                        System & Currency Settings
+                        System, Tax & Currency Settings
                     </div>
 
                     <div className="flex flex-wrap items-end gap-3">
@@ -305,6 +305,25 @@ export default function SettingsPage() {
                                     })
                                 }
                                 className="w-24 p-2.5 border rounded-xl text-sm"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs text-slate-500 mb-1">
+                                Sales Tax / VAT (%)
+                            </label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                max="100"
+                                value={currForm.tax_rate ?? 0}
+                                onChange={(e) =>
+                                    setCurrForm({
+                                        ...currForm,
+                                        tax_rate: e.target.value,
+                                    })
+                                }
+                                className="w-28 p-2.5 border rounded-xl text-sm"
                             />
                         </div>
                     </div>
@@ -363,7 +382,6 @@ export default function SettingsPage() {
                     </div>
                 </div>
 
-                {/* Email (SMTP) Configuration */}
                 <div className="pt-4 border-t space-y-3">
                     <div className="font-bold text-base flex items-center gap-2">
                         <Mail className="w-5 h-5 text-indigo-600" /> Email
@@ -454,7 +472,6 @@ export default function SettingsPage() {
                     </div>
                 </div>
 
-                {/* SMS Gateway Configuration */}
                 <div className="pt-4 border-t space-y-3">
                     <div className="font-bold text-base flex items-center gap-2">
                         <MessageSquare className="w-5 h-5 text-emerald-600" />{" "}
@@ -523,20 +540,11 @@ export default function SettingsPage() {
                 </button>
             </form>
 
-            {/* One-Click Full System Export, Import, & Safe Wipe */}
             <div className="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
                 <div className="font-bold text-base flex items-center gap-2">
                     <Database className="w-5 h-5 text-indigo-600" /> One-Click
                     Full Data Backup, Restore, & Reset
                 </div>
-                <p className="text-xs text-slate-500">
-                    Exports, imports, or safely deletes all{" "}
-                    <strong>
-                        Stock, Orders, Stock Logs (Reports), Vendors, Purchase
-                        Orders, Accounting Payments, Categories, & Discounts
-                    </strong>
-                    .
-                </p>
                 <div className="flex flex-wrap items-center gap-3">
                     <button
                         type="button"
@@ -546,7 +554,6 @@ export default function SettingsPage() {
                         <Download className="w-4 h-4" /> Export All Data
                         (1-Click)
                     </button>
-
                     <form
                         onSubmit={handleImportAll}
                         className="flex flex-wrap items-center gap-2"
@@ -565,7 +572,6 @@ export default function SettingsPage() {
                             <Upload className="w-4 h-4" /> Import All Data
                         </button>
                     </form>
-
                     <button
                         type="button"
                         onClick={handleWipeAllData}
@@ -577,7 +583,6 @@ export default function SettingsPage() {
                 </div>
             </div>
 
-            {/* Bulk User Management (Import / Delete Users) */}
             <div className="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
                 <div className="flex flex-wrap justify-between items-center gap-2">
                     <div className="font-bold text-base flex items-center gap-2">
@@ -611,7 +616,6 @@ export default function SettingsPage() {
                             <Upload className="w-4 h-4" /> Import Users (CSV)
                         </button>
                     </form>
-
                     <button
                         type="button"
                         onClick={handleDeleteAllUsers}
@@ -624,7 +628,6 @@ export default function SettingsPage() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Categories & Sub-Categories */}
                 <div className="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
                     <h2 className="font-bold text-lg">
                         {t("category_settings")}
@@ -661,14 +664,12 @@ export default function SettingsPage() {
                             {editingCat ? t("update") : t("add")}
                         </button>
                     </form>
-
                     <input
                         placeholder="Search categories..."
                         value={catSearch}
                         onChange={(e) => setCatSearch(e.target.value)}
                         className="w-full p-2 border rounded-xl text-xs bg-slate-50"
                     />
-
                     <div className="divide-y max-h-72 overflow-y-auto">
                         {filteredCats.map((c) => (
                             <div
@@ -714,7 +715,6 @@ export default function SettingsPage() {
                     </div>
                 </div>
 
-                {/* Advanced Discount Codes */}
                 <div className="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
                     <h2 className="font-bold text-lg flex items-center gap-2">
                         <Tag className="w-5 h-5 text-indigo-600" />{" "}
@@ -842,7 +842,6 @@ export default function SettingsPage() {
                             {t("add_code")}
                         </button>
                     </form>
-
                     <div className="divide-y max-h-60 overflow-y-auto">
                         {discounts.map((d) => (
                             <div

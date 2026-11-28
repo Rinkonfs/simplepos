@@ -1,12 +1,18 @@
 import { useState } from "react";
 import { Lock, MapPin, Phone, User } from "lucide-react";
 import api from "../api/axios";
+import { useStore } from "../context/StoreContext";
+import { compressImage } from "../utils/compressImage";
 
 export default function ProfilePage({ user, onUserUpdate }) {
+    const { currency } = useStore();
     const [form, setForm] = useState({
         name: user.name || "",
         phone: user.phone || "",
         saved_address: user.saved_address || "",
+        grade_class: user.grade_class || "",
+        student_id: user.student_id || "",
+        card_number: user.card_number || "",
         password: "",
         password_confirmation: "",
         photo: null,
@@ -21,11 +27,20 @@ export default function ProfilePage({ user, onUserUpdate }) {
             fd.append("name", form.name);
             fd.append("phone", form.phone);
             fd.append("saved_address", form.saved_address);
+            if (currency.enable_grade_class)
+                fd.append("grade_class", form.grade_class);
+            if (currency.enable_student_id)
+                fd.append("student_id", form.student_id);
+            if (currency.enable_card_number)
+                fd.append("card_number", form.card_number);
+
             if (form.password) {
                 fd.append("password", form.password);
                 fd.append("password_confirmation", form.password_confirmation);
             }
-            if (form.photo) fd.append("photo", form.photo);
+            if (form.photo) {
+                fd.append("photo", await compressImage(form.photo, 500, 0.75));
+            }
 
             const res = await api.post("/profile", fd, {
                 headers: { "Content-Type": "multipart/form-data" },
@@ -98,6 +113,37 @@ export default function ProfilePage({ user, onUserUpdate }) {
                         rows={2}
                     />
                 </div>
+
+                {currency.enable_grade_class && (
+                    <input
+                        placeholder="Grade / Class"
+                        value={form.grade_class}
+                        onChange={(e) =>
+                            setForm({ ...form, grade_class: e.target.value })
+                        }
+                        className="w-full p-2.5 border rounded-xl text-sm"
+                    />
+                )}
+                {currency.enable_student_id && (
+                    <input
+                        placeholder="Student ID Number"
+                        value={form.student_id}
+                        onChange={(e) =>
+                            setForm({ ...form, student_id: e.target.value })
+                        }
+                        className="w-full p-2.5 border rounded-xl text-sm"
+                    />
+                )}
+                {currency.enable_card_number && (
+                    <input
+                        placeholder="Card Number"
+                        value={form.card_number}
+                        onChange={(e) =>
+                            setForm({ ...form, card_number: e.target.value })
+                        }
+                        className="w-full p-2.5 border rounded-xl text-sm"
+                    />
+                )}
 
                 <div>
                     <label className="block text-xs text-slate-500 mb-1">

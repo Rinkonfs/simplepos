@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\DiscountCode;
 use App\Models\Order;
 use App\Models\Product;
+use App\Models\Setting;
 use App\Models\StockMovement;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +36,8 @@ class OrderController extends Controller
             'save_address' => 'nullable|boolean',
             'discount_code' => 'nullable|string',
             'adjustment_amount' => 'nullable|numeric',
+            'shipping_fee' => 'nullable|numeric|min:0',
+            'fulfillment_cost' => 'nullable|numeric|min:0',
             'customer_id' => 'nullable|exists:users,id',
             'customer_name' => 'nullable|string|max:255',
             'items' => 'required|array|min:1',
@@ -146,12 +149,23 @@ class OrderController extends Controller
                 }
             }
 
-            $finalTotal = max(0, $subtotalSum - $discountAmount + $adjustment);
+            $taxRate = (float) (Setting::where('key', 'tax_rate')->value('value') ?? 0);
+            $taxableBase = max(0, $subtotalSum - $discountAmount + $adjustment);
+            $taxAmount = round($taxableBase * ($taxRate / 100), 2);
+            $shippingFee = (float) ($request->shipping_fee ?? 0);
+            $fulfillmentCost = (float) ($request->fulfillment_cost ?? 0);
+            $finalTotal = round($taxableBase + $taxAmount + $shippingFee, 2);
+            $gatewayFee = in_array($order->payment_method, ['card', 'mobile_wallet']) ? round($finalTotal * 0.02, 2) : 0;
 
             $order->update([
                 'discount_code' => $appliedCode,
                 'discount_amount' => $discountAmount,
                 'adjustment_amount' => $adjustment,
+                'tax_amount' => $taxAmount,
+                'shipping_fee' => $shippingFee,
+                'fulfillment_cost' => $fulfillmentCost,
+                'gateway_fee' => $gatewayFee,
+                'payout_status' => $order->payment_method === 'cash' ? 'settled' : 'pending',
                 'total_amount' => $finalTotal,
             ]);
 
@@ -183,14 +197,16 @@ class OrderController extends Controller
 
         return DB::transaction(function () use ($request, $order, $isCustomer) {
             foreach ($order->items as $oldItem) {
-                $oldItem->product->increment('stock_qty', $oldItem->quantity);
-                StockMovement::create([
-                    'product_id' => $oldItem->product_id,
-                    'user_id' => $request->user()->id,
-                    'type' => 'in',
-                    'quantity' => $oldItem->quantity,
-                    'reference' => "Order Edit Restore #{$order->order_number}",
-                ]);
+                if ($oldItem->product) {
+                    $oldItem->product->increment('stock_qty', $oldItem->quantity);
+                    StockMovement::create([
+                        'product_id' => $oldItem->product_id,
+                        'user_id' => $request->user()->id,
+                        'type' => 'in',
+                        'quantity' => $oldItem->quantity,
+                        'reference' => "Order Edit Restore #{$order->order_number}",
+                    ]);
+                }
             }
             $order->items()->delete();
 
@@ -230,7 +246,7 @@ class OrderController extends Controller
                 ]);
             }
 
-            $finalTotal = max(0, $subtotalSum - $order->discount_amount + $order->adjustment_amount);
+            $finalTotal = max(0, $subtotalSum - $order->discount_amount + $order->adjustment_amount + $order->tax_amount + $order->shipping_fee);
             $order->update([
                 'delivery_type' => $request->delivery_type,
                 'shipping_address' => $request->delivery_type === 'delivery' ? $request->shipping_address : null,
@@ -245,8 +261,8 @@ class OrderController extends Controller
     public function updateStatus(Request $request, Order $order)
     {
         $request->validate([
-    'status' => 'required|in:accepted,rejected,ready_for_delivery,shipped,completed',
-]);
+            'status' => 'required|in:accepted,rejected,ready_for_delivery,shipped,completed',
+        ]);
 
         if ($order->status !== 'pending' && $request->status === 'rejected') {
             return response()->json(['message' => 'Only pending orders can be rejected'], 422);
@@ -255,18 +271,52 @@ class OrderController extends Controller
         return DB::transaction(function () use ($request, $order) {
             if ($request->status === 'rejected' && $order->status === 'pending') {
                 foreach ($order->items as $item) {
-                    $item->product->increment('stock_qty', $item->quantity);
-                    StockMovement::create([
-                        'product_id' => $item->product_id,
-                        'user_id' => $request->user()->id,
-                        'type' => 'in',
-                        'quantity' => $item->quantity,
-                        'reference' => "Rejected Order #{$order->order_number}",
-                    ]);
+                    if ($item->product) {
+                        $item->product->increment('stock_qty', $item->quantity);
+                        StockMovement::create([
+                            'product_id' => $item->product_id,
+                            'user_id' => $request->user()->id,
+                            'type' => 'in',
+                            'quantity' => $item->quantity,
+                            'reference' => "Rejected Order #{$order->order_number}",
+                        ]);
+                    }
                 }
             }
 
             $order->update(['status' => $request->status]);
+            return response()->json($order->load(['items.product', 'user']));
+        });
+    }
+
+    public function refund(Request $request, Order $order)
+    {
+        $data = $request->validate([
+            'refund_amount' => 'required|numeric|min:0.01',
+            'status' => 'required|in:refunded,chargeback',
+        ]);
+
+        return DB::transaction(function () use ($request, $order, $data) {
+            if (!in_array($order->status, ['refunded', 'chargeback'])) {
+                foreach ($order->items as $item) {
+                    if ($item->product) {
+                        $item->product->increment('stock_qty', $item->quantity);
+                        StockMovement::create([
+                            'product_id' => $item->product_id,
+                            'user_id' => $request->user()->id,
+                            'type' => 'in',
+                            'quantity' => $item->quantity,
+                            'reference' => ucfirst($data['status']) . " #{$order->order_number}",
+                        ]);
+                    }
+                }
+            }
+
+            $order->update([
+                'refund_amount' => $data['refund_amount'],
+                'status' => $data['status'],
+            ]);
+
             return response()->json($order->load(['items.product', 'user']));
         });
     }
@@ -276,29 +326,25 @@ class OrderController extends Controller
         if ($request->user()->role === 'customer' && (int) $order->user_id !== (int) $request->user()->id) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
-        if ($order->status === 'completed') {
-            return response()->json(['message' => 'Delivered orders cannot be cancelled'], 422);
+        if (in_array($order->status, ['shipped', 'completed'])) {
+            return response()->json(['message' => 'Shipped or delivered orders cannot be cancelled'], 422);
         }
-        if (!in_array($order->status, ['pending', 'accepted'])) {
+        if (!in_array($order->status, ['pending', 'accepted', 'ready_for_delivery'])) {
             return response()->json(['message' => 'Order cannot be cancelled'], 422);
         }
-        if (in_array($order->status, ['shipped', 'completed'])) {
-    return response()->json(['message' => 'Shipped or delivered orders cannot be cancelled'], 422);
-}
-if (!in_array($order->status, ['pending', 'accepted', 'ready_for_delivery'])) {
-    return response()->json(['message' => 'Order cannot be cancelled'], 422);
-}
 
         return DB::transaction(function () use ($request, $order) {
             foreach ($order->items as $item) {
-                $item->product->increment('stock_qty', $item->quantity);
-                StockMovement::create([
-                    'product_id' => $item->product_id,
-                    'user_id' => $request->user()->id,
-                    'type' => 'in',
-                    'quantity' => $item->quantity,
-                    'reference' => "Cancelled Order #{$order->order_number}",
-                ]);
+                if ($item->product) {
+                    $item->product->increment('stock_qty', $item->quantity);
+                    StockMovement::create([
+                        'product_id' => $item->product_id,
+                        'user_id' => $request->user()->id,
+                        'type' => 'in',
+                        'quantity' => $item->quantity,
+                        'reference' => "Cancelled Order #{$order->order_number}",
+                    ]);
+                }
             }
 
             $order->update(['status' => 'cancelled']);

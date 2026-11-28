@@ -15,6 +15,7 @@ import VendorsPage from "./pages/VendorsPage";
 import AccountingPage from "./pages/AccountingPage";
 import PublicPoPage from "./pages/PublicPoPage";
 import LoginPage from "./pages/LoginPage";
+import ShopPage from "./pages/ShopPage";
 
 export default function App() {
     const [user, setUser] = useState(() => {
@@ -50,11 +51,18 @@ export default function App() {
                         <Route
                             path="/shop"
                             element={
-                                <PosPage
-                                    channel="ecommerce"
-                                    user={user}
-                                    onUserUpdate={setUser}
-                                />
+                                user.role === "customer" ? (
+                                    <ShopPage
+                                        user={user}
+                                        onUserUpdate={setUser}
+                                    />
+                                ) : (
+                                    <PosPage
+                                        channel="ecommerce"
+                                        user={user}
+                                        onUserUpdate={setUser}
+                                    />
+                                )
                             }
                         />
 
