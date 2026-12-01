@@ -11,24 +11,27 @@ class UserSeeder extends Seeder
     public function run(): void
     {
         User::updateOrCreate(['email' => 'admin@pos.test'], [
-            'name' => 'Super Admin',
+            'name' => 'super admin',
             'password' => Hash::make('password'),
             'role' => 'super_admin',
             'locale' => 'en',
+            'email_verified_at' => now(),
         ]);
 
         User::updateOrCreate(['email' => 'seller@pos.test'], [
-            'name' => 'Store Seller',
+            'name' => 'store seller',
             'password' => Hash::make('password'),
             'role' => 'seller',
             'locale' => 'id',
+            'email_verified_at' => now(),
         ]);
 
         User::updateOrCreate(['email' => 'customer@pos.test'], [
-            'name' => 'Customer User',
+            'name' => 'customer user',
             'password' => Hash::make('password'),
             'role' => 'customer',
             'locale' => 'bn',
+            'email_verified_at' => now(),
         ]);
     }
 }
