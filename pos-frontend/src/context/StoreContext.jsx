@@ -10,9 +10,19 @@ export function StoreProvider({ children }) {
     const [currency, setCurrency] = useState({
         currency_symbol: "$",
         currency_code: "USD",
+        tax_rate: 0,
         enable_grade_class: false,
         enable_student_id: false,
         enable_card_number: false,
+        enable_cash: true,
+        cash_details: "",
+        enable_card: true,
+        card_details: "",
+        enable_mobile_wallet: true,
+        mobile_wallet_details: "",
+        enable_pickup: true,
+        enable_delivery: true,
+        delivery_options: [{ name: "Standard Delivery", fee: 0 }],
     });
 
     const [modalMsg, setModalMsg] = useState(null);

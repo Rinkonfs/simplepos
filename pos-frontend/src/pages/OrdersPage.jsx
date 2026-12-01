@@ -18,6 +18,19 @@ import {
 import api from "../api/axios";
 import { useStore } from "../context/StoreContext";
 
+const escHtml = (str) =>
+    String(str ?? "").replace(
+        /[&<>"']/g,
+        (m) =>
+            ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;",
+            })[m],
+    );
+
 export default function OrdersPage({ user }) {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -27,6 +40,8 @@ export default function OrdersPage({ user }) {
 
     const [orders, setOrders] = useState([]);
     const [selectedIds, setSelectedIds] = useState([]);
+    const [bulkStatus, setBulkStatus] = useState("accepted");
+
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("all");
     const [channelFilter, setChannelFilter] = useState("all");
@@ -50,6 +65,25 @@ export default function OrdersPage({ user }) {
         await api.patch(`/orders/${id}/status`, { status });
         loadOrders();
         fetchProducts(true);
+    };
+
+    const applyBulkStatus = async () => {
+        if (selectedIds.length === 0) return;
+        try {
+            const res = await api.post("/orders/bulk-status", {
+                order_ids: selectedIds,
+                status: bulkStatus,
+            });
+            notify(res.data.message, "success");
+            setSelectedIds([]);
+            loadOrders();
+            fetchProducts(true);
+        } catch (err) {
+            notify(
+                err.response?.data?.message || "Bulk status update failed",
+                "error",
+            );
+        }
     };
 
     const refundOrder = async (o) => {
@@ -134,10 +168,8 @@ export default function OrdersPage({ user }) {
     };
 
     const removeItemFromEdit = (productId) => {
-        if (editingOrder.items.length <= 1) {
-            notify("Order must have at least 1 product.", "error");
-            return;
-        }
+        if (editingOrder.items.length <= 1)
+            return notify("Order must have at least 1 product.", "error");
         setEditingOrder({
             ...editingOrder,
             items: editingOrder.items.filter(
@@ -192,11 +224,7 @@ export default function OrdersPage({ user }) {
         );
     };
 
-    const selectAllAccepted = () => {
-        setSelectedIds(
-            filtered.filter((o) => o.status === "accepted").map((o) => o.id),
-        );
-    };
+    const selectAllFiltered = () => setSelectedIds(filtered.map((o) => o.id));
 
     const badge = (status) => {
         const map = {
@@ -219,22 +247,22 @@ export default function OrdersPage({ user }) {
         const rows = o.items
             .map(
                 (i) =>
-                    `<tr><td>${i.product?.name || "Item"} × ${i.quantity}</td><td style="text-align:right">${sym}${i.subtotal}</td></tr>`,
+                    `<tr><td>${escHtml(i.product?.name || "Item")} × ${escHtml(i.quantity)}</td><td style="text-align:right">${escHtml(sym)}${escHtml(i.subtotal)}</td></tr>`,
             )
             .join("");
         return `
       <div class="invoice-page">
         <h2>INVOICE</h2>
-        <p>${o.order_number}</p>
-        <p>${new Date(o.created_at).toLocaleString()}</p>
-        <p>Customer: ${o.customer_name || o.user?.name || "Walk-in"}</p>
-        ${o.delivery_type === "delivery" && o.shipping_address ? `<p>Address: ${o.shipping_address}</p>` : ""}
-        <p>Payment: ${formatPayment(o.payment_method)} (${(o.payment_status || "unpaid").toUpperCase()})</p>
+        <p>${escHtml(o.order_number)}</p>
+        <p>${escHtml(new Date(o.created_at).toLocaleString())}</p>
+        <p>Customer: ${escHtml(o.customer_name || o.user?.name || "Walk-in")}</p>
+        ${o.delivery_type === "delivery" && o.shipping_address ? `<p>Address: ${escHtml(o.shipping_address)}</p>` : ""}
+        <p>Payment: ${escHtml(formatPayment(o.payment_method))} (${escHtml((o.payment_status || "unpaid").toUpperCase())})</p>
         <table>${rows}</table>
-        ${Number(o.discount_amount) > 0 ? `<div class="row"><span>Discount (${o.discount_code})</span><span>-${sym}${o.discount_amount}</span></div>` : ""}
-        ${Number(o.tax_amount) > 0 ? `<div class="row"><span>Tax / VAT</span><span>${sym}${o.tax_amount}</span></div>` : ""}
-        ${Number(o.adjustment_amount) !== 0 ? `<div class="row"><span>Adjustment</span><span>${sym}${o.adjustment_amount}</span></div>` : ""}
-        <div class="total"><span>Total</span><span>${sym}${o.total_amount}</span></div>
+        ${Number(o.discount_amount) > 0 ? `<div class="row"><span>Discount (${escHtml(o.discount_code)})</span><span>-${escHtml(sym)}${escHtml(o.discount_amount)}</span></div>` : ""}
+        ${Number(o.tax_amount) > 0 ? `<div class="row"><span>Tax / VAT</span><span>${escHtml(sym)}${escHtml(o.tax_amount)}</span></div>` : ""}
+        ${Number(o.adjustment_amount) !== 0 ? `<div class="row"><span>Adjustment</span><span>${escHtml(sym)}${escHtml(o.adjustment_amount)}</span></div>` : ""}
+        <div class="total"><span>Total</span><span>${escHtml(sym)}${escHtml(o.total_amount)}</span></div>
       </div>
     `;
     };
@@ -243,10 +271,8 @@ export default function OrdersPage({ user }) {
         if (!orderList.length) return;
         const body = orderList.map(buildInvoiceHtml).join("");
         const win = window.open("", "_blank", "width=450,height=650");
-        if (!win) {
-            notify("Please allow pop-ups to print invoices.", "error");
-            return;
-        }
+        if (!win)
+            return notify("Please allow pop-ups to print invoices.", "error");
         win.document.open();
         win.document.write(`
       <!DOCTYPE html><html><head><title>Invoices</title>
@@ -297,13 +323,13 @@ export default function OrdersPage({ user }) {
                         : t("order_management")}
                 </h1>
                 {isStaff && (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <button
-                            onClick={selectAllAccepted}
+                            onClick={selectAllFiltered}
                             className="px-3 py-2 bg-blue-50 text-blue-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-100"
                         >
                             <CheckSquare className="w-3.5 h-3.5" /> Select All
-                            Accepted
+                            Filtered ({filtered.length})
                         </button>
                         {selectedIds.length > 0 && (
                             <>
@@ -317,9 +343,40 @@ export default function OrdersPage({ user }) {
                                     }
                                     className="px-3 py-2 bg-indigo-600 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 hover:bg-indigo-700"
                                 >
-                                    <Printer className="w-3.5 h-3.5" /> Print
-                                    Selected ({selectedIds.length})
+                                    <Printer className="w-3.5 h-3.5" /> Print (
+                                    {selectedIds.length})
                                 </button>
+                                <div className="flex items-center gap-1">
+                                    <select
+                                        value={bulkStatus}
+                                        onChange={(e) =>
+                                            setBulkStatus(e.target.value)
+                                        }
+                                        className="p-2 border rounded-xl text-xs bg-white"
+                                    >
+                                        <option value="accepted">
+                                            Set: Accepted
+                                        </option>
+                                        <option value="ready_for_delivery">
+                                            Set: Ready for Delivery
+                                        </option>
+                                        <option value="shipped">
+                                            Set: Shipped
+                                        </option>
+                                        <option value="completed">
+                                            Set: Completed
+                                        </option>
+                                        <option value="rejected">
+                                            Set: Rejected
+                                        </option>
+                                    </select>
+                                    <button
+                                        onClick={applyBulkStatus}
+                                        className="px-3 py-2 bg-emerald-600 text-white rounded-xl text-xs font-semibold hover:bg-emerald-700"
+                                    >
+                                        Apply
+                                    </button>
+                                </div>
                                 <button
                                     onClick={() => setSelectedIds([])}
                                     className="px-3 py-2 border rounded-xl text-xs font-semibold"
@@ -429,7 +486,8 @@ export default function OrdersPage({ user }) {
                                             <Store className="w-3.5 h-3.5" />
                                         )}
                                         {o.delivery_type === "delivery"
-                                            ? t("home_delivery")
+                                            ? o.delivery_option ||
+                                              t("home_delivery")
                                             : t("pick_up")}
                                     </span>
                                     <span
@@ -483,6 +541,15 @@ export default function OrdersPage({ user }) {
                                         <span>
                                             {sym}
                                             {o.tax_amount}
+                                        </span>
+                                    </div>
+                                )}
+                                {Number(o.shipping_fee) > 0 && (
+                                    <div className="flex justify-between text-xs text-slate-500">
+                                        <span>Delivery Fee</span>
+                                        <span>
+                                            {sym}
+                                            {o.shipping_fee}
                                         </span>
                                     </div>
                                 )}
@@ -587,7 +654,7 @@ export default function OrdersPage({ user }) {
                                     )}
                                     {isStaff &&
                                         o.status === "accepted" &&
-                                        o.delivery_type === "delivery" && (
+                                        o.delivery_type !== "pickup" && (
                                             <button
                                                 onClick={() =>
                                                     updateStatus(
@@ -618,7 +685,7 @@ export default function OrdersPage({ user }) {
                                         )}
                                     {isStaff &&
                                         ((o.status === "accepted" &&
-                                            o.delivery_type !== "delivery") ||
+                                            o.delivery_type === "pickup") ||
                                             o.status === "shipped") && (
                                             <button
                                                 onClick={() =>

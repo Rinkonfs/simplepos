@@ -21,6 +21,19 @@ import { useStore } from "../context/StoreContext";
 
 const DEFAULT_IMG = "https://placehold.co/120x120/e2e8f0/64748b?text=No+Photo";
 
+const escHtml = (str) =>
+    String(str ?? "").replace(
+        /[&<>"']/g,
+        (m) =>
+            ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;",
+            })[m],
+    );
+
 export default function PosPage({ channel = "pos", user, onUserUpdate }) {
     const { t } = useTranslation();
     const location = useLocation();
@@ -52,7 +65,11 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
     const [appliedDiscount, setAppliedDiscount] = useState(null);
 
     const [paymentMethod, setPaymentMethod] = useState("cash");
-    const [deliveryType, setDeliveryType] = useState("pickup");
+    const [deliveryType, setDeliveryType] = useState(
+        currency.enable_pickup !== false ? "pickup" : "delivery",
+    );
+    const [deliveryOption, setDeliveryOption] = useState("");
+    const [shippingFee, setShippingFee] = useState(0);
     const [address, setAddress] = useState(user?.saved_address || "");
     const [saveAddress, setSaveAddress] = useState(true);
 
@@ -65,6 +82,23 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
         fetchSettings();
         if (isStaff && !isShopOnly) fetchCustomers();
     }, [fetchProducts, fetchSettings, fetchCustomers, isStaff, isShopOnly]);
+
+    useEffect(() => {
+        if (
+            currency.enable_pickup === false &&
+            currency.enable_delivery !== false
+        )
+            setDeliveryType("delivery");
+        if (currency.delivery_options?.length > 0 && !deliveryOption) {
+            setDeliveryOption(currency.delivery_options[0].name);
+            setShippingFee(Number(currency.delivery_options[0].fee || 0));
+        }
+        if (currency.enable_cash === false) {
+            if (currency.enable_card !== false) setPaymentMethod("card");
+            else if (currency.enable_mobile_wallet !== false)
+                setPaymentMethod("mobile_wallet");
+        }
+    }, [currency]);
 
     useEffect(() => {
         if (!isShopOnly) return;
@@ -81,9 +115,7 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
     }, [customerSearch, isShopOnly]);
 
     useEffect(() => {
-        if (user?.saved_address && !address) {
-            setAddress(user.saved_address);
-        }
+        if (user?.saved_address && !address) setAddress(user.saved_address);
     }, [user?.saved_address]);
 
     const maxAllowed = (p) =>
@@ -96,9 +128,8 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
             selectedPrice !== null &&
             selectedPrice !== undefined &&
             selectedPrice !== ""
-        ) {
+        )
             return Number(selectedPrice);
-        }
         return p.bulk_min_qty && p.bulk_price && qty >= Number(p.bulk_min_qty)
             ? Number(p.bulk_price)
             : Number(p.sell_price);
@@ -138,8 +169,9 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
 
     const filteredProducts = products.filter(
         (p) =>
-            p.name.toLowerCase().includes(search.toLowerCase()) ||
-            p.sku.toLowerCase().includes(search.toLowerCase()),
+            (channel === "pos" || !p.hide_in_shop) &&
+            (p.name.toLowerCase().includes(search.toLowerCase()) ||
+                p.sku.toLowerCase().includes(search.toLowerCase())),
     );
 
     const filteredCustomers = customers.filter((c) => {
@@ -163,11 +195,10 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
     );
 
     const formatCustomerExtra = (c) => {
-        if (isShopOnly) {
+        if (isShopOnly)
             return currency.enable_grade_class && c.grade_class
                 ? `Class: ${c.grade_class}`
                 : "";
-        }
         const parts = [c.phone || c.email];
         if (currency.enable_grade_class && c.grade_class)
             parts.push(`Class: ${c.grade_class}`);
@@ -251,15 +282,20 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
             ? subtotal * (appliedDiscount.value / 100)
             : Math.min(appliedDiscount.value, subtotal)
         : 0;
-    if (appliedDiscount?.max_discount_amount) {
+    if (appliedDiscount?.max_discount_amount)
         discountAmt = Math.min(
             discountAmt,
             Number(appliedDiscount.max_discount_amount),
         );
-    }
 
     const adjAmt = isStaff ? Number(adjustment || 0) : 0;
-    const total = Math.max(0, subtotal - discountAmt + adjAmt);
+    const taxable = Math.max(0, subtotal - discountAmt + adjAmt);
+    const taxAmt = taxable * (Number(currency.tax_rate || 0) / 100);
+    const activeShipping =
+        channel === "ecommerce" && deliveryType === "delivery"
+            ? Number(shippingFee || 0)
+            : 0;
+    const total = taxable + taxAmt + activeShipping;
 
     const submitOrder = async (payStatus = "unpaid", payRef = null) => {
         try {
@@ -283,6 +319,11 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                     payment_reference: payRef,
                     delivery_type:
                         channel === "ecommerce" ? deliveryType : "pickup",
+                    delivery_option:
+                        channel === "ecommerce" && deliveryType === "delivery"
+                            ? deliveryOption
+                            : null,
+                    shipping_fee: activeShipping,
                     shipping_address:
                         channel === "ecommerce" && deliveryType === "delivery"
                             ? address
@@ -325,8 +366,10 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
             setShopCustomers([]);
             setCustomerId("");
             setCustomerName("");
-            setPaymentMethod("cash");
-            setDeliveryType("pickup");
+            setPaymentMethod(currency.enable_cash !== false ? "cash" : "card");
+            setDeliveryType(
+                currency.enable_pickup !== false ? "pickup" : "delivery",
+            );
             fetchProducts(true);
         } catch (err) {
             notify(err.response?.data?.message || "Checkout failed", "error");
@@ -359,17 +402,18 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
         const rows = o.items
             .map(
                 (i) =>
-                    `<tr><td>${i.product?.name} × ${i.quantity}</td><td style="text-align:right">${sym}${i.subtotal}</td></tr>`,
+                    `<tr><td>${escHtml(i.product?.name)} × ${escHtml(i.quantity)}</td><td style="text-align:right">${escHtml(sym)}${escHtml(i.subtotal)}</td></tr>`,
             )
             .join("");
         const win = window.open("", "_blank", "width=400,height=600");
-        if (!win) {
-            notify("Please allow pop-ups to print the invoice.", "error");
-            return;
-        }
+        if (!win)
+            return notify(
+                "Please allow pop-ups to print the invoice.",
+                "error",
+            );
         win.document.open();
         win.document.write(
-            `<!DOCTYPE html><html><head><title>Invoice ${o.order_number}</title><style>body{font-family:sans-serif;padding:20px;font-size:13px}h2{text-align:center;margin-bottom:4px}p{text-align:center;color:#555;margin:2px 0;font-size:12px}table{width:100%;border-collapse:collapse;margin:16px 0}td{padding:6px 0;border-bottom:1px dashed #ddd}.total{font-weight:bold;font-size:16px;border-top:2px solid #000;padding-top:8px;display:flex;justify-content:space-between}</style></head><body><h2>INVOICE</h2><p>${o.order_number}</p><p>${new Date(o.created_at).toLocaleString()}</p><p>Customer: ${o.customer_name || o.user?.name || "Walk-in"}</p><p>Payment: ${formatPayment(o.payment_method)} (${(o.payment_status || "unpaid").toUpperCase()})</p><table>${rows}</table>${Number(o.discount_amount) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Discount (${o.discount_code})</span><span>-${sym}${o.discount_amount}</span></div>` : ""}${Number(o.adjustment_amount) !== 0 ? `<div style="display:flex;justify-content:space-between"><span>Adjustment</span><span>${sym}${o.adjustment_amount}</span></div>` : ""}<div class="total"><span>Total</span><span>${sym}${o.total_amount}</span></div></body></html>`,
+            `<!DOCTYPE html><html><head><title>Invoice ${escHtml(o.order_number)}</title><style>body{font-family:sans-serif;padding:20px;font-size:13px}h2{text-align:center;margin-bottom:4px}p{text-align:center;color:#555;margin:2px 0;font-size:12px}table{width:100%;border-collapse:collapse;margin:16px 0}td{padding:6px 0;border-bottom:1px dashed #ddd}.total{font-weight:bold;font-size:16px;border-top:2px solid #000;padding-top:8px;display:flex;justify-content:space-between}</style></head><body><h2>INVOICE</h2><p>${escHtml(o.order_number)}</p><p>${escHtml(new Date(o.created_at).toLocaleString())}</p><p>Customer: ${escHtml(o.customer_name || o.user?.name || "Walk-in")}</p><p>Payment: ${escHtml(formatPayment(o.payment_method))} (${escHtml((o.payment_status || "unpaid").toUpperCase())})</p><table>${rows}</table>${Number(o.discount_amount) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Discount (${escHtml(o.discount_code)})</span><span>-${escHtml(sym)}${escHtml(o.discount_amount)}</span></div>` : ""}${Number(o.tax_amount) > 0 ? `<div style="display:flex;justify-content:space-between"><span>Tax / VAT</span><span>${escHtml(sym)}${escHtml(o.tax_amount)}</span></div>` : ""}${Number(o.adjustment_amount) !== 0 ? `<div style="display:flex;justify-content:space-between"><span>Adjustment</span><span>${escHtml(sym)}${escHtml(o.adjustment_amount)}</span></div>` : ""}<div class="total"><span>Total</span><span>${escHtml(sym)}${escHtml(o.total_amount)}</span></div></body></html>`,
         );
         win.document.close();
         setTimeout(() => {
@@ -387,15 +431,50 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                         `- ${i.product?.name} x${i.quantity}: ${sym}${i.subtotal}`,
                 )
                 .join("\n");
-        if (navigator.share) {
+        if (navigator.share)
             navigator.share({ title: `Invoice ${o.order_number}`, text });
-        } else {
+        else
             window.open(
                 `https://wa.me/?text=${encodeURIComponent(text)}`,
                 "_blank",
             );
-        }
     };
+
+    const enabledPayments = [
+        ...(currency.enable_cash !== false
+            ? [
+                  {
+                      id: "cash",
+                      label: channel === "ecommerce" ? "COD" : "Cash",
+                      details: currency.cash_details,
+                      icon: Banknote,
+                  },
+              ]
+            : []),
+        ...(currency.enable_card !== false
+            ? [
+                  {
+                      id: "card",
+                      label: "Card",
+                      details: currency.card_details,
+                      icon: CreditCard,
+                  },
+              ]
+            : []),
+        ...(currency.enable_mobile_wallet !== false
+            ? [
+                  {
+                      id: "mobile_wallet",
+                      label: "Wallet",
+                      details: currency.mobile_wallet_details,
+                      icon: Smartphone,
+                  },
+              ]
+            : []),
+    ];
+    const activePaymentDetails = enabledPayments.find(
+        (p) => p.id === paymentMethod,
+    )?.details;
 
     return (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -411,8 +490,9 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                             e.preventDefault();
                             const match = products.find(
                                 (p) =>
+                                    (channel === "pos" || !p.hide_in_shop) &&
                                     p.sku.toLowerCase() ===
-                                    search.trim().toLowerCase(),
+                                        search.trim().toLowerCase(),
                             );
                             if (match && Number(match.stock_qty) > 0) {
                                 addToCart(match);
@@ -556,7 +636,6 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                     })}
                                 </div>
                             )}
-
                         {!isShopOnly && (
                             <select
                                 value={customerId}
@@ -582,7 +661,6 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                 ))}
                             </select>
                         )}
-
                         {selectedCustomer && (
                             <div className="p-2.5 bg-indigo-50 border border-indigo-100 rounded-lg text-xs space-y-0.5 text-slate-700">
                                 <div className="font-bold text-indigo-700">
@@ -619,7 +697,6 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                     )}
                             </div>
                         )}
-
                         {!customerId && (
                             <input
                                 placeholder={t("walk_in_placeholder")}
@@ -652,7 +729,6 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                 isStaff &&
                                 item.product.batches &&
                                 item.product.batches.length > 0;
-
                             return (
                                 <div
                                     key={item.product.id}
@@ -741,8 +817,6 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                             </button>
                                         </div>
                                     </div>
-
-                                    {/* Batch / Price Selector */}
                                     {hasBatches && (
                                         <select
                                             value={item.selectedPrice ?? ""}
@@ -806,7 +880,6 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                 {discountAmt.toFixed(2)}
                             </div>
                         )}
-
                         {isStaff && (
                             <div className="flex items-center justify-between gap-2 text-xs">
                                 <span className="font-semibold text-slate-600">
@@ -823,46 +896,30 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                 />
                             </div>
                         )}
-
                         <div className="space-y-1.5">
                             <label className="text-xs font-semibold text-slate-600">
                                 Payment Method
                             </label>
                             <div className="grid grid-cols-3 gap-2">
-                                {[
-                                    {
-                                        id: "cash",
-                                        label:
-                                            channel === "ecommerce"
-                                                ? "COD"
-                                                : "Cash",
-                                        icon: Banknote,
-                                    },
-                                    {
-                                        id: "card",
-                                        label: "Card",
-                                        icon: CreditCard,
-                                    },
-                                    {
-                                        id: "mobile_wallet",
-                                        label: "Wallet",
-                                        icon: Smartphone,
-                                    },
-                                ].map(({ id, label, icon: Icon }) => (
-                                    <button
-                                        key={id}
-                                        type="button"
-                                        onClick={() => setPaymentMethod(id)}
-                                        className={`flex items-center justify-center gap-1 p-2 rounded-xl border text-xs font-semibold transition ${
-                                            paymentMethod === id
-                                                ? "bg-indigo-50 border-indigo-600 text-indigo-600"
-                                                : "bg-white text-slate-600"
-                                        }`}
-                                    >
-                                        <Icon className="w-3.5 h-3.5" /> {label}
-                                    </button>
-                                ))}
+                                {enabledPayments.map(
+                                    ({ id, label, icon: Icon }) => (
+                                        <button
+                                            key={id}
+                                            type="button"
+                                            onClick={() => setPaymentMethod(id)}
+                                            className={`flex items-center justify-center gap-1 p-2 rounded-xl border text-xs font-semibold transition ${paymentMethod === id ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
+                                        >
+                                            <Icon className="w-3.5 h-3.5" />{" "}
+                                            {label}
+                                        </button>
+                                    ),
+                                )}
                             </div>
+                            {activePaymentDetails && (
+                                <div className="text-xs bg-slate-50 p-2 rounded-xl border text-slate-600">
+                                    {activePaymentDetails}
+                                </div>
+                            )}
                         </div>
                     </>
                 )}
@@ -870,43 +927,101 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                 {channel === "ecommerce" && (
                     <div className="space-y-3 pt-1">
                         <div className="grid grid-cols-2 gap-2">
-                            <button
-                                type="button"
-                                onClick={() => setDeliveryType("pickup")}
-                                className={`flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-semibold ${deliveryType === "pickup" ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
-                            >
-                                <Store className="w-4 h-4" /> {t("pick_up")}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setDeliveryType("delivery")}
-                                className={`flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-semibold ${deliveryType === "delivery" ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
-                            >
-                                <Truck className="w-4 h-4" />{" "}
-                                {t("home_delivery")}
-                            </button>
+                            {currency.enable_pickup !== false && (
+                                <button
+                                    type="button"
+                                    onClick={() => setDeliveryType("pickup")}
+                                    className={`flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-semibold ${deliveryType === "pickup" ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
+                                >
+                                    <Store className="w-4 h-4" /> {t("pick_up")}
+                                </button>
+                            )}
+                            {currency.enable_delivery !== false && (
+                                <button
+                                    type="button"
+                                    onClick={() => setDeliveryType("delivery")}
+                                    className={`flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-semibold ${deliveryType === "delivery" ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
+                                >
+                                    <Truck className="w-4 h-4" />{" "}
+                                    {t("home_delivery")}
+                                </button>
+                            )}
                         </div>
-                        {deliveryType === "delivery" && (
-                            <div className="space-y-2">
-                                <textarea
-                                    placeholder={t("enter_address")}
-                                    value={address}
-                                    onChange={(e) => setAddress(e.target.value)}
-                                    className="w-full p-2.5 border rounded-xl text-sm"
-                                    rows={2}
-                                />
-                                <label className="flex items-center gap-2 text-xs text-slate-600">
-                                    <input
-                                        type="checkbox"
-                                        checked={saveAddress}
+                        {deliveryType === "delivery" &&
+                            currency.enable_delivery !== false && (
+                                <div className="space-y-2">
+                                    {currency.delivery_options?.length > 0 && (
+                                        <select
+                                            value={deliveryOption}
+                                            onChange={(e) => {
+                                                const opt =
+                                                    currency.delivery_options.find(
+                                                        (o) =>
+                                                            o.name ===
+                                                            e.target.value,
+                                                    );
+                                                setDeliveryOption(
+                                                    e.target.value,
+                                                );
+                                                setShippingFee(
+                                                    Number(opt?.fee || 0),
+                                                );
+                                            }}
+                                            className="w-full p-2.5 border rounded-xl text-xs bg-slate-50"
+                                        >
+                                            {currency.delivery_options.map(
+                                                (opt, idx) => (
+                                                    <option
+                                                        key={idx}
+                                                        value={opt.name}
+                                                    >
+                                                        {opt.name} (+{sym}
+                                                        {opt.fee})
+                                                    </option>
+                                                ),
+                                            )}
+                                        </select>
+                                    )}
+                                    <textarea
+                                        placeholder={t("enter_address")}
+                                        value={address}
                                         onChange={(e) =>
-                                            setSaveAddress(e.target.checked)
+                                            setAddress(e.target.value)
                                         }
+                                        className="w-full p-2.5 border rounded-xl text-sm"
+                                        rows={2}
                                     />
-                                    {t("save_address")}
-                                </label>
-                            </div>
-                        )}
+                                    <label className="flex items-center gap-2 text-xs text-slate-600">
+                                        <input
+                                            type="checkbox"
+                                            checked={saveAddress}
+                                            onChange={(e) =>
+                                                setSaveAddress(e.target.checked)
+                                            }
+                                        />{" "}
+                                        {t("save_address")}
+                                    </label>
+                                </div>
+                            )}
+                    </div>
+                )}
+
+                {taxAmt > 0 && (
+                    <div className="flex justify-between text-xs text-slate-500">
+                        <span>Tax / VAT ({currency.tax_rate}%)</span>
+                        <span>
+                            {sym}
+                            {taxAmt.toFixed(2)}
+                        </span>
+                    </div>
+                )}
+                {activeShipping > 0 && (
+                    <div className="flex justify-between text-xs text-slate-500">
+                        <span>Delivery ({deliveryOption})</span>
+                        <span>
+                            {sym}
+                            {activeShipping.toFixed(2)}
+                        </span>
                     </div>
                 )}
 
@@ -941,6 +1056,11 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                 ? "Card Payment Gateway"
                                 : "Mobile Wallet Payment"}
                         </h3>
+                        {activePaymentDetails && (
+                            <div className="text-xs bg-indigo-50 p-2.5 rounded-xl text-indigo-700 text-center">
+                                {activePaymentDetails}
+                            </div>
+                        )}
                         <p className="text-center text-2xl font-bold text-indigo-600">
                             {sym}
                             {total.toFixed(2)}
@@ -949,8 +1069,8 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                             required
                             placeholder={
                                 paymentMethod === "card"
-                                    ? "Card Number (e.g. 4242 •••• 4242)"
-                                    : "Mobile Wallet Number"
+                                    ? "Card Number"
+                                    : "Wallet Number / TrxID"
                             }
                             value={gatewayInput}
                             onChange={(e) => setGatewayInput(e.target.value)}
@@ -1023,6 +1143,15 @@ export default function PosPage({ channel = "pos", user, onUserUpdate }) {
                                     <span>
                                         -{sym}
                                         {invoiceOrder.discount_amount}
+                                    </span>
+                                </div>
+                            )}
+                            {Number(invoiceOrder.tax_amount) > 0 && (
+                                <div className="flex justify-between text-xs text-slate-500">
+                                    <span>Tax / VAT</span>
+                                    <span>
+                                        {sym}
+                                        {invoiceOrder.tax_amount}
                                     </span>
                                 </div>
                             )}

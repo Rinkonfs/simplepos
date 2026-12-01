@@ -11,6 +11,9 @@ import {
     Upload,
     Database,
     Users,
+    CreditCard,
+    Truck,
+    Plus,
 } from "lucide-react";
 import api from "../api/axios";
 import { useStore } from "../context/StoreContext";
@@ -35,6 +38,15 @@ export default function SettingsPage() {
         enable_grade_class: false,
         enable_student_id: false,
         enable_card_number: false,
+        enable_cash: true,
+        cash_details: "",
+        enable_card: true,
+        card_details: "",
+        enable_mobile_wallet: true,
+        mobile_wallet_details: "",
+        enable_pickup: true,
+        enable_delivery: true,
+        delivery_options: [{ name: "Standard Delivery", fee: 0 }],
         mail_host: "",
         mail_port: "587",
         mail_username: "",
@@ -42,20 +54,20 @@ export default function SettingsPage() {
         mail_encryption: "tls",
         mail_from_address: "",
         mail_from_name: "StockPro POS",
+        sms_enabled: false,
         sms_provider: "custom_http",
         sms_api_url: "",
         sms_api_key: "",
         sms_sender_id: "",
     });
 
+    const [newDelivOpt, setNewDelivOpt] = useState({ name: "", fee: "" });
     const [backupFile, setBackupFile] = useState(null);
     const [userFile, setUserFile] = useState(null);
-
     const [catName, setCatName] = useState("");
     const [parentId, setParentId] = useState("");
     const [catSearch, setCatSearch] = useState("");
     const [editingCat, setEditingCat] = useState(null);
-
     const [discounts, setDiscounts] = useState([]);
     const [discForm, setDiscForm] = useState({
         code: "",
@@ -95,14 +107,30 @@ export default function SettingsPage() {
         }
     };
 
+    const addDeliveryOption = () => {
+        if (!newDelivOpt.name.trim()) return;
+        setCurrForm((prev) => ({
+            ...prev,
+            delivery_options: [
+                ...(prev.delivery_options || []),
+                {
+                    name: newDelivOpt.name.trim(),
+                    fee: Number(newDelivOpt.fee || 0),
+                },
+            ],
+        }));
+        setNewDelivOpt({ name: "", fee: "" });
+    };
+
     const handleExportAll = async () => {
         try {
             const res = await api.get("/backup/export");
-            const blob = new Blob([JSON.stringify(res.data, null, 2)], {
-                type: "application/json",
-            });
             const a = document.createElement("a");
-            a.href = URL.createObjectURL(blob);
+            a.href = URL.createObjectURL(
+                new Blob([JSON.stringify(res.data, null, 2)], {
+                    type: "application/json",
+                }),
+            );
             a.download = `stockpro-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
             a.click();
             notify("All system data exported!", "success");
@@ -113,14 +141,13 @@ export default function SettingsPage() {
 
     const handleImportAll = async (e) => {
         e.preventDefault();
-        if (!backupFile) return;
         if (
+            !backupFile ||
             !window.confirm(
-                "This will replace existing Stock, Orders, Vendors, POs, Reports, & Accounting data with the backup file. Continue?",
+                "This will replace existing data with the backup file. Continue?",
             )
-        ) {
+        )
             return;
-        }
         try {
             const fd = new FormData();
             fd.append("file", backupFile);
@@ -145,9 +172,8 @@ export default function SettingsPage() {
             !window.confirm(
                 "WARNING: This will DELETE all Stock, Orders, Reports, Vendors, POs, Categories, Discounts & Accounting data (Users will be KEPT). Continue?",
             )
-        ) {
+        )
             return;
-        }
         try {
             const res = await api.delete("/backup/wipe-data");
             await Promise.all([
@@ -189,9 +215,8 @@ export default function SettingsPage() {
             !window.confirm(
                 "WARNING: This will DELETE ALL users except your current Super Admin account. Continue?",
             )
-        ) {
+        )
             return;
-        }
         try {
             const res = await api.delete("/users-all");
             await fetchCustomers(true);
@@ -202,17 +227,6 @@ export default function SettingsPage() {
                 "error",
             );
         }
-    };
-
-    const downloadUserDemoCsv = () => {
-        const csv =
-            "name,email,phone,role,password,saved_address,grade_class,student_id,card_number\n" +
-            "John Student,john@school.test,01700000001,customer,123456,Dhaka,Grade 10,STU-101,CARD-9001\n" +
-            "Store Kiosk,kiosk@pos.test,,shop,123456,,,,\n";
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-        a.download = "users-demo-template.csv";
-        a.click();
     };
 
     const saveCategory = async (e) => {
@@ -267,7 +281,6 @@ export default function SettingsPage() {
                         <DollarSign className="w-5 h-5 text-indigo-600" />{" "}
                         System, Tax & Currency Settings
                     </div>
-
                     <div className="flex flex-wrap items-end gap-3">
                         <div>
                             <label className="block text-xs text-slate-500 mb-1">
@@ -330,8 +343,7 @@ export default function SettingsPage() {
 
                     <div className="pt-3 border-t space-y-2">
                         <div className="text-xs font-bold text-slate-600 uppercase">
-                            Optional User Details (Unlock for Users & POS/Shop
-                            Search)
+                            Optional User Details
                         </div>
                         <div className="flex flex-wrap gap-5 text-sm">
                             <label className="flex items-center gap-2 cursor-pointer">
@@ -346,7 +358,7 @@ export default function SettingsPage() {
                                         })
                                     }
                                     className="w-4 h-4 accent-indigo-600"
-                                />
+                                />{" "}
                                 Enable Grade / Class
                             </label>
                             <label className="flex items-center gap-2 cursor-pointer">
@@ -360,7 +372,7 @@ export default function SettingsPage() {
                                         })
                                     }
                                     className="w-4 h-4 accent-indigo-600"
-                                />
+                                />{" "}
                                 Enable Student ID Number
                             </label>
                             <label className="flex items-center gap-2 cursor-pointer">
@@ -375,13 +387,216 @@ export default function SettingsPage() {
                                         })
                                     }
                                     className="w-4 h-4 accent-indigo-600"
-                                />
+                                />{" "}
                                 Enable Card Number
                             </label>
                         </div>
                     </div>
                 </div>
 
+                {/* Payment Methods & Details */}
+                <div className="pt-4 border-t space-y-3">
+                    <div className="font-bold text-base flex items-center gap-2">
+                        <CreditCard className="w-5 h-5 text-indigo-600" />{" "}
+                        Payment Methods & Details
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+                        <div className="p-3 border rounded-xl space-y-2 bg-slate-50">
+                            <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={!!currForm.enable_cash}
+                                    onChange={(e) =>
+                                        setCurrForm({
+                                            ...currForm,
+                                            enable_cash: e.target.checked,
+                                        })
+                                    }
+                                    className="w-4 h-4 accent-indigo-600"
+                                />{" "}
+                                Enable Cash / COD
+                            </label>
+                            <input
+                                placeholder="Cash / COD instructions"
+                                value={currForm.cash_details || ""}
+                                onChange={(e) =>
+                                    setCurrForm({
+                                        ...currForm,
+                                        cash_details: e.target.value,
+                                    })
+                                }
+                                className="w-full p-2 border rounded-lg text-xs bg-white"
+                            />
+                        </div>
+                        <div className="p-3 border rounded-xl space-y-2 bg-slate-50">
+                            <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={!!currForm.enable_card}
+                                    onChange={(e) =>
+                                        setCurrForm({
+                                            ...currForm,
+                                            enable_card: e.target.checked,
+                                        })
+                                    }
+                                    className="w-4 h-4 accent-indigo-600"
+                                />{" "}
+                                Enable Card Payment
+                            </label>
+                            <input
+                                placeholder="Card / Bank instructions"
+                                value={currForm.card_details || ""}
+                                onChange={(e) =>
+                                    setCurrForm({
+                                        ...currForm,
+                                        card_details: e.target.value,
+                                    })
+                                }
+                                className="w-full p-2 border rounded-lg text-xs bg-white"
+                            />
+                        </div>
+                        <div className="p-3 border rounded-xl space-y-2 bg-slate-50">
+                            <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={!!currForm.enable_mobile_wallet}
+                                    onChange={(e) =>
+                                        setCurrForm({
+                                            ...currForm,
+                                            enable_mobile_wallet:
+                                                e.target.checked,
+                                        })
+                                    }
+                                    className="w-4 h-4 accent-indigo-600"
+                                />{" "}
+                                Enable Mobile Wallet
+                            </label>
+                            <input
+                                placeholder="e.g. bKash Merchant: 017XXXXXXXX"
+                                value={currForm.mobile_wallet_details || ""}
+                                onChange={(e) =>
+                                    setCurrForm({
+                                        ...currForm,
+                                        mobile_wallet_details: e.target.value,
+                                    })
+                                }
+                                className="w-full p-2 border rounded-lg text-xs bg-white"
+                            />
+                        </div>
+                    </div>
+                </div>
+
+                {/* Pickup & Multiple Delivery Options */}
+                <div className="pt-4 border-t space-y-3">
+                    <div className="font-bold text-base flex items-center gap-2">
+                        <Truck className="w-5 h-5 text-indigo-600" /> Pickup &
+                        Delivery Options
+                    </div>
+                    <div className="flex flex-wrap gap-5 text-sm">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={!!currForm.enable_pickup}
+                                onChange={(e) =>
+                                    setCurrForm({
+                                        ...currForm,
+                                        enable_pickup: e.target.checked,
+                                    })
+                                }
+                                className="w-4 h-4 accent-indigo-600"
+                            />{" "}
+                            Enable Store Pickup
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={!!currForm.enable_delivery}
+                                onChange={(e) =>
+                                    setCurrForm({
+                                        ...currForm,
+                                        enable_delivery: e.target.checked,
+                                    })
+                                }
+                                className="w-4 h-4 accent-indigo-600"
+                            />{" "}
+                            Enable Delivery
+                        </label>
+                    </div>
+                    {currForm.enable_delivery && (
+                        <div className="space-y-2 bg-slate-50 p-3 rounded-xl border">
+                            <div className="text-xs font-bold text-slate-600">
+                                Multiple Delivery Options
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                <input
+                                    placeholder="Option Name (e.g. Express)"
+                                    value={newDelivOpt.name}
+                                    onChange={(e) =>
+                                        setNewDelivOpt({
+                                            ...newDelivOpt,
+                                            name: e.target.value,
+                                        })
+                                    }
+                                    className="p-2 border rounded-lg text-xs bg-white flex-1"
+                                />
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    placeholder="Fee"
+                                    value={newDelivOpt.fee}
+                                    onChange={(e) =>
+                                        setNewDelivOpt({
+                                            ...newDelivOpt,
+                                            fee: e.target.value,
+                                        })
+                                    }
+                                    className="p-2 border rounded-lg text-xs bg-white w-28"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={addDeliveryOption}
+                                    className="px-3 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
+                                >
+                                    <Plus className="w-3.5 h-3.5" /> Add Option
+                                </button>
+                            </div>
+                            <div className="divide-y">
+                                {(currForm.delivery_options || []).map(
+                                    (opt, idx) => (
+                                        <div
+                                            key={idx}
+                                            className="py-1.5 flex justify-between items-center text-xs"
+                                        >
+                                            <span>
+                                                <strong>{opt.name}</strong> (+
+                                                {currForm.currency_symbol}
+                                                {opt.fee})
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setCurrForm({
+                                                        ...currForm,
+                                                        delivery_options:
+                                                            currForm.delivery_options.filter(
+                                                                (_, i) =>
+                                                                    i !== idx,
+                                                            ),
+                                                    })
+                                                }
+                                                className="text-red-500 p-1"
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                        </div>
+                                    ),
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                {/* Email (SMTP) Configuration */}
                 <div className="pt-4 border-t space-y-3">
                     <div className="font-bold text-base flex items-center gap-2">
                         <Mail className="w-5 h-5 text-indigo-600" /> Email
@@ -389,7 +604,7 @@ export default function SettingsPage() {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <input
-                            placeholder="SMTP Host (e.g. smtp.gmail.com)"
+                            placeholder="SMTP Host"
                             value={currForm.mail_host || ""}
                             onChange={(e) =>
                                 setCurrForm({
@@ -400,7 +615,7 @@ export default function SettingsPage() {
                             className="p-2.5 border rounded-xl text-sm"
                         />
                         <input
-                            placeholder="Port (e.g. 587)"
+                            placeholder="Port"
                             value={currForm.mail_port || ""}
                             onChange={(e) =>
                                 setCurrForm({
@@ -437,7 +652,7 @@ export default function SettingsPage() {
                         />
                         <input
                             type="password"
-                            placeholder="SMTP Password / App Key"
+                            placeholder="SMTP Password"
                             value={currForm.mail_password || ""}
                             onChange={(e) =>
                                 setCurrForm({
@@ -472,10 +687,27 @@ export default function SettingsPage() {
                     </div>
                 </div>
 
+                {/* SMS Gateway Configuration */}
                 <div className="pt-4 border-t space-y-3">
-                    <div className="font-bold text-base flex items-center gap-2">
-                        <MessageSquare className="w-5 h-5 text-emerald-600" />{" "}
-                        SMS Gateway Configuration
+                    <div className="flex flex-wrap justify-between items-center gap-2">
+                        <div className="font-bold text-base flex items-center gap-2">
+                            <MessageSquare className="w-5 h-5 text-emerald-600" />{" "}
+                            SMS Gateway Configuration
+                        </div>
+                        <label className="flex items-center gap-2 text-sm cursor-pointer font-semibold text-emerald-700">
+                            <input
+                                type="checkbox"
+                                checked={!!currForm.sms_enabled}
+                                onChange={(e) =>
+                                    setCurrForm({
+                                        ...currForm,
+                                        sms_enabled: e.target.checked,
+                                    })
+                                }
+                                className="w-4 h-4 accent-emerald-600"
+                            />
+                            Enable SMS on Ready for Delivery
+                        </label>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <select
@@ -587,11 +819,20 @@ export default function SettingsPage() {
                 <div className="flex flex-wrap justify-between items-center gap-2">
                     <div className="font-bold text-base flex items-center gap-2">
                         <Users className="w-5 h-5 text-indigo-600" /> Bulk User
-                        Management (Import / Delete Users)
+                        Management
                     </div>
                     <button
                         type="button"
-                        onClick={downloadUserDemoCsv}
+                        onClick={() => {
+                            const csv =
+                                "name,email,phone,role,password,saved_address,grade_class,student_id,card_number\nJohn Student,john@school.test,01700000001,customer,123456,Dhaka,Grade 10,STU-101,CARD-9001\n";
+                            const a = document.createElement("a");
+                            a.href = URL.createObjectURL(
+                                new Blob([csv], { type: "text/csv" }),
+                            );
+                            a.download = "users-demo-template.csv";
+                            a.click();
+                        }}
                         className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-3 py-1.5 rounded-lg flex items-center gap-1"
                     >
                         <Download className="w-3.5 h-3.5" /> User CSV Template

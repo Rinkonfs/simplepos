@@ -6,6 +6,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class Product extends Model
 {
+    protected $casts = [
+    'hide_in_shop' => 'boolean',
+    'is_active' => 'boolean',
+];
     protected $fillable = [
         'category_id',
         'vendor_id',

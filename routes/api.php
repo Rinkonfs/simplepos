@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/login', [AuthController::class, 'login']);
 Route::post('/register', [AuthController::class, 'register']);
+Route::post('/verify-email', [AuthController::class, 'verifyEmail']);
+Route::post('/resend-verification', [AuthController::class, 'resendVerification']);
 Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
 Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 Route::get('/products', [ProductController::class, 'index']);
@@ -55,6 +57,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/product-images/{productImage}', [ProductController::class, 'destroyImage']);
         Route::patch('/orders/{order}/status', [OrderController::class, 'updateStatus']);
         Route::post('/orders/{order}/refund', [OrderController::class, 'refund']);
+        Route::post('/orders/bulk-status', [OrderController::class, 'bulkUpdateStatus']);
     });
 
     // Super Admin ONLY

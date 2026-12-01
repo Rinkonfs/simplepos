@@ -10,6 +10,7 @@ use App\Models\StockMovement;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Http;
 
 class OrderController extends Controller
 {
@@ -44,6 +45,7 @@ class OrderController extends Controller
             'items.*.product_id' => 'required|exists:products,id',
             'items.*.quantity' => 'required|numeric|min:0.01',
             'items.*.unit_price' => 'nullable|numeric|min:0',
+            'delivery_option' => 'nullable|string|max:100'
         ]);
 
         $isStaff = in_array($request->user()->role, ['super_admin', 'seller', 'shop']);
@@ -70,6 +72,7 @@ class OrderController extends Controller
                 'total_amount' => 0,
                 'status' => $request->channel === 'pos' ? 'completed' : 'pending',
                 'shipping_address' => $request->delivery_type === 'delivery' ? $request->shipping_address : null,
+                'delivery_option' => $request->delivery_type === 'delivery' ? $request->delivery_option : null
             ]);
 
             foreach ($request->items as $item) {
@@ -267,6 +270,25 @@ class OrderController extends Controller
         if ($order->status !== 'pending' && $request->status === 'rejected') {
             return response()->json(['message' => 'Only pending orders can be rejected'], 422);
         }
+        $order->update(['status' => $request->status]);
+
+if ($request->status === 'ready_for_delivery' && $order->user?->phone) {
+    $s = Setting::pluck('value', 'key');
+    if (($s['sms_enabled'] ?? '0') === '1' && !empty($s['sms_api_url'])) {
+        try {
+            Http::timeout(5)->get($s['sms_api_url'], [
+                'api_key' => $s['sms_api_key'] ?? '',
+                'senderid' => $s['sms_sender_id'] ?? '',
+                'number' => $order->user->phone,
+                'message' => "Hello {$order->user->name}, your order #{$order->order_number} is Ready for Delivery!",
+            ]);
+        } catch (\Throwable $e) {
+            // Log silently so order status update still succeeds
+        }
+    }
+}
+
+return response()->json($order->load(['items.product', 'user']));
 
         return DB::transaction(function () use ($request, $order) {
             if ($request->status === 'rejected' && $order->status === 'pending') {
@@ -383,5 +405,67 @@ class OrderController extends Controller
             $order->delete();
             return response()->json(['message' => 'Order deleted']);
         });
+    }
+    public function bulkUpdateStatus(Request $request)
+    {
+        $request->validate([
+            'order_ids' => 'required|array|min:1',
+            'order_ids.*' => 'exists:orders,id',
+            'status' => 'required|in:accepted,rejected,ready_for_delivery,shipped,completed',
+        ]);
+
+        $allowedFrom = match ($request->status) {
+            'accepted', 'rejected' => ['pending'],
+            'ready_for_delivery' => ['accepted'],
+            'shipped' => ['ready_for_delivery'],
+            'completed' => ['accepted', 'shipped'],
+        };
+
+        $updated = 0;
+        $skipped = 0;
+
+        DB::transaction(function () use ($request, $allowedFrom, &$updated, &$skipped) {
+            $orders = Order::with('items.product')->whereIn('id', $request->order_ids)->get();
+
+            foreach ($orders as $order) {
+                // Skip if already at target status or not in an eligible previous status
+                if ($order->status === $request->status || !in_array($order->status, $allowedFrom)) {
+                    $skipped++;
+                    continue;
+                }
+
+                // Only delivery orders can be marked ready_for_delivery; pickup orders complete from accepted
+                if ($request->status === 'ready_for_delivery' && $order->delivery_type !== 'delivery') {
+                    $skipped++;
+                    continue;
+                }
+                if ($request->status === 'completed' && $order->status === 'accepted' && $order->delivery_type === 'delivery') {
+                    $skipped++;
+                    continue;
+                }
+
+                if ($request->status === 'rejected' && $order->status === 'pending') {
+                    foreach ($order->items as $item) {
+                        if ($item->product) {
+                            $item->product->increment('stock_qty', $item->quantity);
+                            StockMovement::create([
+                                'product_id' => $item->product_id,
+                                'user_id' => $request->user()->id,
+                                'type' => 'in',
+                                'quantity' => $item->quantity,
+                                'reference' => "Bulk Rejected #{$order->order_number}",
+                            ]);
+                        }
+                    }
+                }
+
+                $order->update(['status' => $request->status]);
+                $updated++;
+            }
+        });
+
+        return response()->json([
+            'message' => "Updated {$updated} order(s). Skipped {$skipped} already updated or ineligible.",
+        ]);
     }
 }

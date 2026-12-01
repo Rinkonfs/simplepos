@@ -3,7 +3,7 @@ import { Lock, Mail, ShoppingBag, User, KeyRound } from "lucide-react";
 import api from "../api/axios";
 
 export default function LoginPage({ onLogin }) {
-    const [mode, setMode] = useState("login"); // 'login' | 'register' | 'forgot' | 'reset'
+    const [mode, setMode] = useState("login"); // 'login' | 'register' | 'verify' | 'forgot' | 'reset'
     const [name, setName] = useState("");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -13,25 +13,39 @@ export default function LoginPage({ onLogin }) {
     const [info, setInfo] = useState("");
     const [loading, setLoading] = useState(false);
 
+    const completeLogin = (data) => {
+        localStorage.setItem("token", data.token);
+        localStorage.setItem("user", JSON.stringify(data.user));
+        onLogin(data.user);
+        if (
+            data.user?.role === "shop" &&
+            document.documentElement.requestFullscreen
+        ) {
+            document.documentElement.requestFullscreen().catch(() => {});
+        }
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError("");
         setInfo("");
         setLoading(true);
         try {
-            if (mode === "login" || mode === "register") {
-                const endpoint = mode === "register" ? "/register" : "/login";
-                const payload =
-                    mode === "register"
-                        ? { name, email, password }
-                        : { email, password };
-                const res = await api.post(endpoint, payload);
-                localStorage.setItem("token", res.data.token);
-                localStorage.setItem("user", JSON.stringify(res.data.user));
-                onLogin(res.data.user);
-                if (res.data.user?.role === 'shop' && document.documentElement.requestFullscreen) {
-  document.documentElement.requestFullscreen().catch(() => {});
-}
+            if (mode === "login") {
+                const res = await api.post("/login", { email, password });
+                completeLogin(res.data);
+            } else if (mode === "register") {
+                const res = await api.post("/register", {
+                    name,
+                    email,
+                    password,
+                });
+                setInfo(res.data.message);
+                setCode("");
+                setMode("verify");
+            } else if (mode === "verify") {
+                const res = await api.post("/verify-email", { email, code });
+                completeLogin(res.data);
             } else if (mode === "forgot") {
                 const res = await api.post("/forgot-password", { email });
                 setInfo(res.data.message);
@@ -50,9 +64,28 @@ export default function LoginPage({ onLogin }) {
                 setMode("login");
             }
         } catch (err) {
-            setError(err.response?.data?.message || "Request failed");
+            if (
+                err.response?.status === 403 &&
+                err.response?.data?.requires_verification
+            ) {
+                setError(err.response.data.message);
+                setMode("verify");
+            } else {
+                setError(err.response?.data?.message || "Request failed");
+            }
         } finally {
             setLoading(false);
+        }
+    };
+
+    const handleResend = async () => {
+        setError("");
+        setInfo("");
+        try {
+            const res = await api.post("/resend-verification", { email });
+            setInfo(res.data.message);
+        } catch (err) {
+            setError(err.response?.data?.message || "Failed to resend code");
         }
     };
 
@@ -69,11 +102,13 @@ export default function LoginPage({ onLogin }) {
                     <p className="text-sm text-slate-500">
                         {mode === "register"
                             ? "Create a Customer Account"
-                            : mode === "forgot"
-                              ? "Enter your email to receive a reset code"
-                              : mode === "reset"
-                                ? "Enter reset code & new password"
-                                : "Sign in to manage stock, sales, or shop"}
+                            : mode === "verify"
+                              ? "Verify your email address to sign in"
+                              : mode === "forgot"
+                                ? "Enter your email to receive a reset code"
+                                : mode === "reset"
+                                  ? "Enter reset code & new password"
+                                  : "Sign in to manage stock, sales, or shop"}
                     </p>
                 </div>
 
@@ -115,13 +150,13 @@ export default function LoginPage({ onLogin }) {
                         />
                     </div>
 
-                    {mode === "reset" && (
+                    {(mode === "reset" || mode === "verify") && (
                         <div className="relative">
                             <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                             <input
                                 type="text"
                                 required
-                                placeholder="6-digit Reset Code"
+                                placeholder="6-digit Code"
                                 value={code}
                                 onChange={(e) => setCode(e.target.value)}
                                 className="w-full pl-10 pr-4 py-3 bg-slate-50 border rounded-xl text-sm"
@@ -174,15 +209,26 @@ export default function LoginPage({ onLogin }) {
                             ? "Please wait..."
                             : mode === "register"
                               ? "Create Account"
-                              : mode === "forgot"
-                                ? "Send Reset Code"
-                                : mode === "reset"
-                                  ? "Reset Password"
-                                  : "Sign In"}
+                              : mode === "verify"
+                                ? "Verify & Sign In"
+                                : mode === "forgot"
+                                  ? "Send Reset Code"
+                                  : mode === "reset"
+                                    ? "Reset Password"
+                                    : "Sign In"}
                     </button>
                 </form>
 
                 <div className="flex flex-col gap-2 text-center text-sm pt-1">
+                    {mode === "verify" && (
+                        <button
+                            type="button"
+                            onClick={handleResend}
+                            className="text-indigo-600 text-xs font-semibold hover:underline"
+                        >
+                            Resend Verification Code
+                        </button>
+                    )}
                     {mode === "login" && (
                         <>
                             <button

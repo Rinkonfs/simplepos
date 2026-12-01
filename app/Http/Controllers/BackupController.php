@@ -7,7 +7,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-
 class BackupController extends Controller
 {
     private array $tables = [
@@ -15,6 +14,7 @@ class BackupController extends Controller
         'categories',
         'vendors',
         'products',
+        'product_images',
         'product_batches',
         'stock_movements',
         'discount_codes',
@@ -23,6 +23,7 @@ class BackupController extends Controller
         'purchase_orders',
         'purchase_order_items',
         'vendor_payments',
+        'accounting_entries',
     ];
 
     public function exportAll()
@@ -46,7 +47,7 @@ class BackupController extends Controller
         $request->validate(['file' => 'required|file']);
         $json = json_decode(file_get_contents($request->file('file')->getRealPath()), true);
 
-        if (!$json || !isset($json['data']) || !is_array($json['data'])) {
+        if (json_last_error() !== JSON_ERROR_NONE || !$json || !isset($json['data']) || !is_array($json['data'])) {
             return response()->json(['message' => 'Invalid backup JSON file'], 422);
         }
 
@@ -76,6 +77,9 @@ class BackupController extends Controller
                                 $filtered[$dateCol] = Carbon::parse($filtered[$dateCol])->format('Y-m-d H:i:s');
                             }
                         }
+                        if (!empty($filtered['entry_date'])) {
+                            $filtered['entry_date'] = Carbon::parse($filtered['entry_date'])->format('Y-m-d');
+                        }
                         $cleanRows[] = $filtered;
                     }
 
@@ -94,6 +98,7 @@ class BackupController extends Controller
     public function wipeAllDataExceptUsers()
     {
         $dataTables = [
+            'accounting_entries',
             'vendor_payments',
             'purchase_order_items',
             'purchase_orders',
@@ -101,6 +106,7 @@ class BackupController extends Controller
             'orders',
             'stock_movements',
             'product_batches',
+            'product_images',
             'products',
             'discount_codes',
             'vendors',

@@ -52,7 +52,6 @@ export default function ShopPage({ user, onUserUpdate }) {
 
     const [detailProduct, setDetailProduct] = useState(null);
     const [activeImg, setActiveImg] = useState("");
-
     const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
     const loaderRef = useRef(null);
 
@@ -63,7 +62,11 @@ export default function ShopPage({ user, onUserUpdate }) {
     const [codeInput, setCodeInput] = useState("");
     const [appliedDiscount, setAppliedDiscount] = useState(null);
     const [paymentMethod, setPaymentMethod] = useState("cash");
-    const [deliveryType, setDeliveryType] = useState("pickup");
+    const [deliveryType, setDeliveryType] = useState(
+        currency.enable_pickup !== false ? "pickup" : "delivery",
+    );
+    const [deliveryOption, setDeliveryOption] = useState("");
+    const [shippingFee, setShippingFee] = useState(0);
     const [address, setAddress] = useState(user?.saved_address || "");
     const [saveAddress, setSaveAddress] = useState(true);
 
@@ -82,6 +85,23 @@ export default function ShopPage({ user, onUserUpdate }) {
     }, [user?.saved_address]);
 
     useEffect(() => {
+        if (
+            currency.enable_pickup === false &&
+            currency.enable_delivery !== false
+        )
+            setDeliveryType("delivery");
+        if (currency.delivery_options?.length > 0 && !deliveryOption) {
+            setDeliveryOption(currency.delivery_options[0].name);
+            setShippingFee(Number(currency.delivery_options[0].fee || 0));
+        }
+        if (currency.enable_cash === false) {
+            if (currency.enable_card !== false) setPaymentMethod("card");
+            else if (currency.enable_mobile_wallet !== false)
+                setPaymentMethod("mobile_wallet");
+        }
+    }, [currency]);
+
+    useEffect(() => {
         setVisibleCount(PAGE_SIZE);
     }, [search, selectedCategory, minPrice, maxPrice, inStockOnly, sortBy]);
 
@@ -89,12 +109,10 @@ export default function ShopPage({ user, onUserUpdate }) {
         setDetailProduct(p);
         setActiveImg(p.image_url || p.images?.[0]?.image_url || DEFAULT_IMG);
     };
-
     const maxAllowed = (p) =>
         p.max_purchase_qty
             ? Math.min(Number(p.stock_qty), Number(p.max_purchase_qty))
             : Number(p.stock_qty);
-
     const getUnitPrice = (p, qty) =>
         p.bulk_min_qty && p.bulk_price && qty >= Number(p.bulk_min_qty)
             ? Number(p.bulk_price)
@@ -110,7 +128,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                         ...(live || {}),
                         id: i.product_id,
                         name: i.product?.name || "Product",
-                        unit: live?.unit || i.product?.unit || "pcs",
+                        unit: live?.unit || "pcs",
                         sell_price: live?.sell_price || i.unit_price,
                         stock_qty:
                             Number(live?.stock_qty || 0) + Number(i.quantity),
@@ -138,6 +156,7 @@ export default function ShopPage({ user, onUserUpdate }) {
 
     const filteredProducts = products
         .filter((p) => {
+            if (p.hide_in_shop) return false;
             const q = search.toLowerCase();
             const matchSearch =
                 p.name.toLowerCase().includes(q) ||
@@ -151,21 +170,23 @@ export default function ShopPage({ user, onUserUpdate }) {
                         String(c.id) === String(p.category_id),
                 );
             const price = Number(p.sell_price);
-            const matchMin = minPrice === "" || price >= Number(minPrice);
-            const matchMax = maxPrice === "" || price <= Number(maxPrice);
-            const matchStock = !inStockOnly || Number(p.stock_qty) > 0;
             return (
-                matchSearch && matchCat && matchMin && matchMax && matchStock
+                matchSearch &&
+                matchCat &&
+                (minPrice === "" || price >= Number(minPrice)) &&
+                (maxPrice === "" || price <= Number(maxPrice)) &&
+                (!inStockOnly || Number(p.stock_qty) > 0)
             );
         })
-        .sort((a, b) => {
-            if (sortBy === "price_asc")
-                return Number(a.sell_price) - Number(b.sell_price);
-            if (sortBy === "price_desc")
-                return Number(b.sell_price) - Number(a.sell_price);
-            if (sortBy === "name_asc") return a.name.localeCompare(b.name);
-            return 0;
-        });
+        .sort((a, b) =>
+            sortBy === "price_asc"
+                ? Number(a.sell_price) - Number(b.sell_price)
+                : sortBy === "price_desc"
+                  ? Number(b.sell_price) - Number(a.sell_price)
+                  : sortBy === "name_asc"
+                    ? a.name.localeCompare(b.name)
+                    : 0,
+        );
 
     const visibleProducts = filteredProducts.slice(0, visibleCount);
     const hasMore = visibleCount < filteredProducts.length;
@@ -189,7 +210,6 @@ export default function ShopPage({ user, onUserUpdate }) {
         sortBy === "default" &&
         minPrice === "" &&
         maxPrice === "";
-
     const groupedSections = mainCategories
         .map((cat) => ({
             category: cat,
@@ -202,7 +222,6 @@ export default function ShopPage({ user, onUserUpdate }) {
             ),
         }))
         .filter((g) => g.items.length > 0);
-
     const uncategorized = visibleProducts.filter((p) => !p.category_id);
 
     const addToCart = (product) => {
@@ -264,7 +283,11 @@ export default function ShopPage({ user, onUserUpdate }) {
             discountAmt,
             Number(appliedDiscount.max_discount_amount),
         );
-    const total = Math.max(0, subtotal - discountAmt);
+    const taxable = Math.max(0, subtotal - discountAmt);
+    const taxAmt = taxable * (Number(currency.tax_rate || 0) / 100);
+    const activeShipping =
+        deliveryType === "delivery" ? Number(shippingFee || 0) : 0;
+    const total = taxable + taxAmt + activeShipping;
 
     const submitOrder = async (payStatus = "unpaid", payRef = null) => {
         try {
@@ -286,6 +309,9 @@ export default function ShopPage({ user, onUserUpdate }) {
                     payment_status: payStatus,
                     payment_reference: payRef,
                     delivery_type: deliveryType,
+                    delivery_option:
+                        deliveryType === "delivery" ? deliveryOption : null,
+                    shipping_fee: activeShipping,
                     shipping_address:
                         deliveryType === "delivery" ? address : null,
                     save_address:
@@ -297,13 +323,11 @@ export default function ShopPage({ user, onUserUpdate }) {
                     })),
                 });
             }
-
             if (saveAddress && address && onUserUpdate) {
                 const updated = { ...user, saved_address: address };
                 localStorage.setItem("user", JSON.stringify(updated));
                 onUserUpdate(updated);
             }
-
             setGatewayOpen(false);
             setGatewayInput("");
             setEditingOrder(null);
@@ -312,8 +336,6 @@ export default function ShopPage({ user, onUserUpdate }) {
             setCart([]);
             setAppliedDiscount(null);
             setCodeInput("");
-            setPaymentMethod("cash");
-            setDeliveryType("pickup");
             fetchProducts(true);
         } catch (err) {
             notify(err.response?.data?.message || "Checkout failed", "error");
@@ -321,36 +343,48 @@ export default function ShopPage({ user, onUserUpdate }) {
     };
 
     const handleCheckout = () => {
-        if (deliveryType === "delivery" && !address.trim()) {
-            notify("Please enter your delivery address", "error");
-            return;
-        }
-        if (!editingOrder && paymentMethod !== "cash") {
-            setGatewayOpen(true);
-            return;
-        }
+        if (deliveryType === "delivery" && !address.trim())
+            return notify("Please enter your delivery address", "error");
+        if (!editingOrder && paymentMethod !== "cash")
+            return setGatewayOpen(true);
         submitOrder("unpaid", null);
     };
 
-    const formatPayment = (m) => (m || "cash").replace("_", " ").toUpperCase();
-
-    const shareInvoice = (o) => {
-        const text =
-            `Invoice ${o.order_number}\nDate: ${new Date(o.created_at).toLocaleString()}\nTotal: ${sym}${o.total_amount}\nItems:\n` +
-            o.items
-                .map(
-                    (i) =>
-                        `- ${i.product?.name} x${i.quantity}: ${sym}${i.subtotal}`,
-                )
-                .join("\n");
-        if (navigator.share)
-            navigator.share({ title: `Invoice ${o.order_number}`, text });
-        else
-            window.open(
-                `https://wa.me/?text=${encodeURIComponent(text)}`,
-                "_blank",
-            );
-    };
+    const enabledPayments = [
+        ...(currency.enable_cash !== false
+            ? [
+                  {
+                      id: "cash",
+                      label: "COD",
+                      details: currency.cash_details,
+                      icon: Banknote,
+                  },
+              ]
+            : []),
+        ...(currency.enable_card !== false
+            ? [
+                  {
+                      id: "card",
+                      label: "Card",
+                      details: currency.card_details,
+                      icon: CreditCard,
+                  },
+              ]
+            : []),
+        ...(currency.enable_mobile_wallet !== false
+            ? [
+                  {
+                      id: "mobile_wallet",
+                      label: "Wallet",
+                      details: currency.mobile_wallet_details,
+                      icon: Smartphone,
+                  },
+              ]
+            : []),
+    ];
+    const activePaymentDetails = enabledPayments.find(
+        (p) => p.id === paymentMethod,
+    )?.details;
 
     const renderCategoryTree = (onSelectClose) => (
         <div className="space-y-1">
@@ -442,7 +476,6 @@ export default function ShopPage({ user, onUserUpdate }) {
                     </div>
                 )}
             </div>
-
             <div className="space-y-2 pt-1">
                 <div className="flex justify-between items-center">
                     <span className="font-bold text-base text-slate-900">
@@ -474,7 +507,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                 <div className="flex flex-wrap gap-2 items-center">
                     <button
                         onClick={() => setMobileCatsOpen(true)}
-                        className="md:hidden px-3 py-2.5 border rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100"
+                        className="md:hidden px-3 py-2.5 border rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-slate-50"
                     >
                         <FolderTree className="w-4 h-4 text-indigo-600" />{" "}
                         Categories
@@ -490,25 +523,24 @@ export default function ShopPage({ user, onUserUpdate }) {
                                 if (e.target.value.trim())
                                     setSelectedCategory("all");
                             }}
-                            className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border rounded-xl text-sm"
                         />
                     </div>
                     <button
                         onClick={() => setShowFilters(!showFilters)}
-                        className="px-3.5 py-2.5 border rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100"
+                        className="px-3.5 py-2.5 border rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-slate-50"
                     >
                         <Filter className="w-4 h-4" /> Filters
                     </button>
                     <button
                         onClick={() => setCartOpen(true)}
-                        className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-sm"
+                        className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-sm"
                     >
                         <ShoppingBag className="w-4 h-4" /> Cart ({cart.length})
                         • {sym}
                         {total.toFixed(2)}
                     </button>
                 </div>
-
                 {showFilters && (
                     <div className="pt-3 border-t grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                         <input
@@ -556,13 +588,12 @@ export default function ShopPage({ user, onUserUpdate }) {
             </div>
 
             <div className="flex flex-col md:flex-row gap-5 items-start">
-                <aside className="hidden md:block w-60 shrink-0 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm sticky top-20 max-h-[80vh] overflow-y-auto">
+                <aside className="hidden md:block w-60 shrink-0 bg-white p-4 rounded-2xl border shadow-sm sticky top-20 max-h-[80vh] overflow-y-auto">
                     <h2 className="font-bold text-xs uppercase tracking-wider text-slate-400 mb-3 px-2">
                         Categories
                     </h2>
                     {renderCategoryTree()}
                 </aside>
-
                 <div className="flex-1 w-full space-y-6">
                     {filteredProducts.length === 0 ? (
                         <div className="bg-white p-12 rounded-2xl border text-center text-sm text-slate-500">
@@ -611,16 +642,15 @@ export default function ShopPage({ user, onUserUpdate }) {
                             {visibleProducts.map(renderProductCard)}
                         </div>
                     )}
-
                     {hasMore && (
                         <div ref={loaderRef} className="py-6 text-center">
                             <button
                                 onClick={() =>
                                     setVisibleCount((prev) => prev + PAGE_SIZE)
                                 }
-                                className="px-5 py-2 bg-white border rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                                className="px-5 py-2 bg-white border rounded-xl text-xs font-semibold text-slate-600"
                             >
-                                Loading more products...
+                                Loading more...
                             </button>
                         </div>
                     )}
@@ -634,7 +664,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                             <h2 className="font-bold text-base">Categories</h2>
                             <button
                                 onClick={() => setMobileCatsOpen(false)}
-                                className="p-1.5 rounded-lg hover:bg-slate-100"
+                                className="p-1.5 rounded-lg"
                             >
                                 <X className="w-5 h-5" />
                             </button>
@@ -648,7 +678,6 @@ export default function ShopPage({ user, onUserUpdate }) {
                 </div>
             )}
 
-            {/* Product Details & Multi-Photo Gallery Modal */}
             {detailProduct &&
                 (() => {
                     const gallery = [
@@ -661,17 +690,15 @@ export default function ShopPage({ user, onUserUpdate }) {
                     ];
                     const allPhotos =
                         gallery.length > 0 ? gallery : [DEFAULT_IMG];
-
                     return (
                         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
                             <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl relative max-h-[90vh] overflow-y-auto">
                                 <button
                                     onClick={() => setDetailProduct(null)}
-                                    className="absolute right-4 top-4 p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+                                    className="absolute right-4 top-4 p-1.5 rounded-lg text-slate-400"
                                 >
                                     <X className="w-5 h-5" />
                                 </button>
-
                                 <div className="w-full aspect-square max-h-72 bg-slate-50 rounded-2xl border flex items-center justify-center p-3 overflow-hidden">
                                     <img
                                         src={activeImg || allPhotos[0]}
@@ -682,7 +709,6 @@ export default function ShopPage({ user, onUserUpdate }) {
                                         className="w-full h-full object-contain"
                                     />
                                 </div>
-
                                 {allPhotos.length > 1 && (
                                     <div className="flex gap-2 overflow-x-auto pb-1">
                                         {allPhotos.map((src, idx) => (
@@ -692,7 +718,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                                                 onClick={() =>
                                                     setActiveImg(src)
                                                 }
-                                                className={`w-16 h-16 shrink-0 rounded-xl border p-1 bg-slate-50 overflow-hidden ${activeImg === src ? "border-indigo-600 ring-2 ring-indigo-200" : "border-slate-200"}`}
+                                                className={`w-16 h-16 shrink-0 rounded-xl border p-1 bg-slate-50 ${activeImg === src ? "border-indigo-600 ring-2 ring-indigo-200" : "border-slate-200"}`}
                                             >
                                                 <img
                                                     src={src}
@@ -703,7 +729,6 @@ export default function ShopPage({ user, onUserUpdate }) {
                                         ))}
                                     </div>
                                 )}
-
                                 <div className="space-y-2">
                                     <div className="text-xs font-semibold text-indigo-600">
                                         {detailProduct.category?.name ||
@@ -738,7 +763,6 @@ export default function ShopPage({ user, onUserUpdate }) {
                                         </div>
                                     )}
                                 </div>
-
                                 <button
                                     onClick={() => {
                                         addToCart(detailProduct);
@@ -748,7 +772,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                                     disabled={
                                         Number(detailProduct.stock_qty) <= 0
                                     }
-                                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold disabled:opacity-40"
+                                    className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold disabled:opacity-40"
                                 >
                                     {t("add_to_cart")}
                                 </button>
@@ -769,7 +793,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                                 </h2>
                                 <button
                                     onClick={() => setCartOpen(false)}
-                                    className="p-1.5 rounded-lg hover:bg-slate-100"
+                                    className="p-1.5 rounded-lg"
                                 >
                                     <X className="w-5 h-5" />
                                 </button>
@@ -785,9 +809,6 @@ export default function ShopPage({ user, onUserUpdate }) {
                                             item.product,
                                             item.qty,
                                         );
-                                        const isBulk =
-                                            unitPrice <
-                                            Number(item.product.sell_price);
                                         return (
                                             <div
                                                 key={item.product.id}
@@ -796,11 +817,6 @@ export default function ShopPage({ user, onUserUpdate }) {
                                                 <div className="min-w-0 flex-1">
                                                     <div className="font-medium truncate">
                                                         {item.product.name}
-                                                        {isBulk && (
-                                                            <span className="ml-1 text-[10px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded">
-                                                                Bulk!
-                                                            </span>
-                                                        )}
                                                     </div>
                                                     <div className="text-xs text-slate-500">
                                                         {sym}
@@ -880,7 +896,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                                                                 0,
                                                             )
                                                         }
-                                                        className="p-1 rounded-lg text-red-500 hover:bg-red-50"
+                                                        className="p-1 rounded-lg text-red-500"
                                                     >
                                                         <Trash2 className="w-4 h-4" />
                                                     </button>
@@ -893,7 +909,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                         </div>
 
                         {cart.length > 0 && (
-                            <div className="space-y-4 pt-4 border-t mt-4">
+                            <div className="space-y-3 pt-4 border-t mt-4">
                                 {!editingOrder && (
                                     <>
                                         <div className="flex gap-2">
@@ -928,23 +944,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                                             </div>
                                         )}
                                         <div className="grid grid-cols-3 gap-2">
-                                            {[
-                                                {
-                                                    id: "cash",
-                                                    label: "COD",
-                                                    icon: Banknote,
-                                                },
-                                                {
-                                                    id: "card",
-                                                    label: "Card",
-                                                    icon: CreditCard,
-                                                },
-                                                {
-                                                    id: "mobile_wallet",
-                                                    label: "Wallet",
-                                                    icon: Smartphone,
-                                                },
-                                            ].map(
+                                            {enabledPayments.map(
                                                 ({ id, label, icon: Icon }) => (
                                                     <button
                                                         key={id}
@@ -960,53 +960,123 @@ export default function ShopPage({ user, onUserUpdate }) {
                                                 ),
                                             )}
                                         </div>
+                                        {activePaymentDetails && (
+                                            <div className="text-xs bg-slate-50 p-2 rounded-xl border text-slate-600">
+                                                {activePaymentDetails}
+                                            </div>
+                                        )}
                                     </>
                                 )}
+
                                 <div className="grid grid-cols-2 gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            setDeliveryType("pickup")
-                                        }
-                                        className={`flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-semibold ${deliveryType === "pickup" ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
-                                    >
-                                        <Store className="w-4 h-4" />{" "}
-                                        {t("pick_up")}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            setDeliveryType("delivery")
-                                        }
-                                        className={`flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-semibold ${deliveryType === "delivery" ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
-                                    >
-                                        <Truck className="w-4 h-4" />{" "}
-                                        {t("home_delivery")}
-                                    </button>
-                                </div>
-                                {deliveryType === "delivery" && (
-                                    <div className="space-y-2">
-                                        <textarea
-                                            placeholder={t("enter_address")}
-                                            value={address}
-                                            onChange={(e) =>
-                                                setAddress(e.target.value)
+                                    {currency.enable_pickup !== false && (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setDeliveryType("pickup")
                                             }
-                                            className="w-full p-2.5 border rounded-xl text-sm"
-                                            rows={2}
-                                        />
-                                        <label className="flex items-center gap-2 text-xs text-slate-600">
-                                            <input
-                                                type="checkbox"
-                                                checked={saveAddress}
+                                            className={`flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-semibold ${deliveryType === "pickup" ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
+                                        >
+                                            <Store className="w-4 h-4" />{" "}
+                                            {t("pick_up")}
+                                        </button>
+                                    )}
+                                    {currency.enable_delivery !== false && (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setDeliveryType("delivery")
+                                            }
+                                            className={`flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-semibold ${deliveryType === "delivery" ? "bg-indigo-50 border-indigo-600 text-indigo-600" : "bg-white text-slate-600"}`}
+                                        >
+                                            <Truck className="w-4 h-4" />{" "}
+                                            {t("home_delivery")}
+                                        </button>
+                                    )}
+                                </div>
+
+                                {deliveryType === "delivery" &&
+                                    currency.enable_delivery !== false && (
+                                        <div className="space-y-2">
+                                            {currency.delivery_options?.length >
+                                                0 && (
+                                                <select
+                                                    value={deliveryOption}
+                                                    onChange={(e) => {
+                                                        const opt =
+                                                            currency.delivery_options.find(
+                                                                (o) =>
+                                                                    o.name ===
+                                                                    e.target
+                                                                        .value,
+                                                            );
+                                                        setDeliveryOption(
+                                                            e.target.value,
+                                                        );
+                                                        setShippingFee(
+                                                            Number(
+                                                                opt?.fee || 0,
+                                                            ),
+                                                        );
+                                                    }}
+                                                    className="w-full p-2.5 border rounded-xl text-xs bg-slate-50"
+                                                >
+                                                    {currency.delivery_options.map(
+                                                        (opt, idx) => (
+                                                            <option
+                                                                key={idx}
+                                                                value={opt.name}
+                                                            >
+                                                                {opt.name} (+
+                                                                {sym}
+                                                                {opt.fee})
+                                                            </option>
+                                                        ),
+                                                    )}
+                                                </select>
+                                            )}
+                                            <textarea
+                                                placeholder={t("enter_address")}
+                                                value={address}
                                                 onChange={(e) =>
-                                                    setSaveAddress(
-                                                        e.target.checked,
-                                                    )
+                                                    setAddress(e.target.value)
                                                 }
-                                            />{" "}
-                                            {t("save_address")}
-                                        </label>
+                                                className="w-full p-2.5 border rounded-xl text-sm"
+                                                rows={2}
+                                            />
+                                            <label className="flex items-center gap-2 text-xs text-slate-600">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={saveAddress}
+                                                    onChange={(e) =>
+                                                        setSaveAddress(
+                                                            e.target.checked,
+                                                        )
+                                                    }
+                                                />{" "}
+                                                {t("save_address")}
+                                            </label>
+                                        </div>
+                                    )}
+
+                                {taxAmt > 0 && (
+                                    <div className="flex justify-between text-xs text-slate-500">
+                                        <span>
+                                            Tax / VAT ({currency.tax_rate}%)
+                                        </span>
+                                        <span>
+                                            {sym}
+                                            {taxAmt.toFixed(2)}
+                                        </span>
+                                    </div>
+                                )}
+                                {activeShipping > 0 && (
+                                    <div className="flex justify-between text-xs text-slate-500">
+                                        <span>Delivery ({deliveryOption})</span>
+                                        <span>
+                                            {sym}
+                                            {activeShipping.toFixed(2)}
+                                        </span>
                                     </div>
                                 )}
                                 <div className="flex justify-between font-bold text-lg">
@@ -1018,7 +1088,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                                 </div>
                                 <button
                                     onClick={handleCheckout}
-                                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold"
+                                    className="w-full py-3 bg-indigo-600 text-white rounded-xl font-semibold"
                                 >
                                     {editingOrder
                                         ? "Update Order"
@@ -1044,6 +1114,11 @@ export default function ShopPage({ user, onUserUpdate }) {
                                 ? "Card Payment Gateway"
                                 : "Mobile Wallet Payment"}
                         </h3>
+                        {activePaymentDetails && (
+                            <div className="text-xs bg-indigo-50 p-2.5 rounded-xl text-indigo-700 text-center">
+                                {activePaymentDetails}
+                            </div>
+                        )}
                         <p className="text-center text-2xl font-bold text-indigo-600">
                             {sym}
                             {total.toFixed(2)}
@@ -1053,7 +1128,7 @@ export default function ShopPage({ user, onUserUpdate }) {
                             placeholder={
                                 paymentMethod === "card"
                                     ? "Card Number"
-                                    : "Mobile Wallet Number"
+                                    : "Wallet Number / TrxID"
                             }
                             value={gatewayInput}
                             onChange={(e) => setGatewayInput(e.target.value)}
@@ -1089,14 +1164,6 @@ export default function ShopPage({ user, onUserUpdate }) {
                                     invoiceOrder.created_at,
                                 ).toLocaleString()}
                             </p>
-                            <p className="text-xs font-semibold text-indigo-600 mt-0.5">
-                                Payment:{" "}
-                                {formatPayment(invoiceOrder.payment_method)} (
-                                {(
-                                    invoiceOrder.payment_status || "unpaid"
-                                ).toUpperCase()}
-                                )
-                            </p>
                         </div>
                         <div className="space-y-1 text-sm">
                             {invoiceOrder.items.map((i) => (
@@ -1129,7 +1196,16 @@ export default function ShopPage({ user, onUserUpdate }) {
                                 <Printer className="w-3.5 h-3.5" /> Print
                             </button>
                             <button
-                                onClick={() => shareInvoice(invoiceOrder)}
+                                onClick={() => {
+                                    const text = `Invoice ${invoiceOrder.order_number} Total: ${sym}${invoiceOrder.total_amount}`;
+                                    if (navigator.share)
+                                        navigator.share({ text });
+                                    else
+                                        window.open(
+                                            `https://wa.me/?text=${encodeURIComponent(text)}`,
+                                            "_blank",
+                                        );
+                                }}
                                 className="py-2 bg-emerald-600 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1"
                             >
                                 <Share2 className="w-3.5 h-3.5" /> Share

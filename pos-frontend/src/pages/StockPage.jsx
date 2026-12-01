@@ -55,6 +55,7 @@ export default function StockPage({ user }) {
         max_purchase_qty: "",
         bulk_min_qty: "",
         bulk_price: "",
+        hide_in_shop: false,
         image: null,
         images: [],
     });
@@ -103,6 +104,7 @@ export default function StockPage({ user }) {
                 "Max Purchase Qty",
                 "Bulk Min Qty",
                 "Bulk Price",
+                "Hide in Shop",
             ],
             products.map((p) => [
                 p.sku,
@@ -117,6 +119,7 @@ export default function StockPage({ user }) {
                 p.max_purchase_qty || "",
                 p.bulk_min_qty || "",
                 p.bulk_price || "",
+                p.hide_in_shop ? "1" : "0",
             ]),
         );
     };
@@ -138,17 +141,17 @@ export default function StockPage({ user }) {
     };
 
     const handleBackupAndWipe = async () => {
-        if (products.length === 0) {
-            setMessage({ text: "No stock products to delete.", type: "error" });
-            return;
-        }
+        if (products.length === 0)
+            return setMessage({
+                text: "No stock products to delete.",
+                type: "error",
+            });
         if (
             !window.confirm(
                 "This will download all stock data first and then PERMANENTLY DELETE all products in stock. Continue?",
             )
-        ) {
+        )
             return;
-        }
         try {
             exportAllProducts();
             await new Promise((resolve) => setTimeout(resolve, 400));
@@ -192,6 +195,7 @@ export default function StockPage({ user }) {
             max_purchase_qty: p.max_purchase_qty || "",
             bulk_min_qty: p.bulk_min_qty || "",
             bulk_price: p.bulk_price || "",
+            hide_in_shop: !!p.hide_in_shop,
             image: null,
             images: [],
         });
@@ -214,6 +218,7 @@ export default function StockPage({ user }) {
             max_purchase_qty: "",
             bulk_min_qty: "",
             bulk_price: "",
+            hide_in_shop: false,
             image: null,
             images: [],
         });
@@ -229,10 +234,11 @@ export default function StockPage({ user }) {
                     if (v) fd.append("image", await compressImage(v));
                 } else if (k === "images") {
                     if (Array.isArray(v)) {
-                        for (const f of v) {
+                        for (const f of v)
                             fd.append("images[]", await compressImage(f));
-                        }
                     }
+                } else if (k === "hide_in_shop") {
+                    fd.append("hide_in_shop", v ? "1" : "0");
                 } else {
                     fd.append(k, v ?? "");
                 }
@@ -798,6 +804,21 @@ export default function StockPage({ user }) {
                                         className="p-2.5 border rounded-xl text-sm bg-slate-50"
                                     />
                                 </div>
+                                <label className="flex items-center gap-2 text-sm sm:col-span-2 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={!!form.hide_in_shop}
+                                        onChange={(e) =>
+                                            setForm({
+                                                ...form,
+                                                hide_in_shop: e.target.checked,
+                                            })
+                                        }
+                                        className="w-4 h-4 accent-indigo-600"
+                                    />
+                                    Hide this product in Shop / E-Commerce (POS
+                                    only)
+                                </label>
                                 <div>
                                     <label className="block text-xs text-slate-500 mb-1">
                                         Main Photo
@@ -884,9 +905,7 @@ export default function StockPage({ user }) {
                                     type="button"
                                     onClick={() => {
                                         const csv =
-                                            "sku,name,category,vendor,unit,cost_price,sell_price,stock_qty,low_stock_alert,max_purchase_qty,bulk_min_qty,bulk_price\n" +
-                                            "SKU-1001,Demo Coffee,Beverages,Fresh Beans Co,pcs,2.50,5.00,50,10,5,10,4.20\n" +
-                                            "SKU-1002,Cooking Oil,Grocery,Pure Oils Ltd,liter,1.80,3.20,25.5,5,,10,2.90\n";
+                                            "sku,name,category,vendor,unit,cost_price,sell_price,stock_qty,low_stock_alert,max_purchase_qty,bulk_min_qty,bulk_price,hide_in_shop\nSKU-1001,Demo Coffee,Beverages,Fresh Beans Co,pcs,2.50,5.00,50,10,5,10,4.20,0\nSKU-1002,Staff Only Item,Supplies,Internal,pcs,1.00,2.00,20,5,,,,1\n";
                                         const a = document.createElement("a");
                                         a.href = URL.createObjectURL(
                                             new Blob([csv], {
@@ -908,7 +927,7 @@ export default function StockPage({ user }) {
                                     sku, name, category, vendor, unit,
                                     cost_price, sell_price, stock_qty,
                                     low_stock_alert, max_purchase_qty,
-                                    bulk_min_qty, bulk_price
+                                    bulk_min_qty, bulk_price, hide_in_shop
                                 </code>
                             </p>
                             <input
@@ -987,7 +1006,14 @@ export default function StockPage({ user }) {
                                             }
                                             className="p-3 font-medium text-indigo-600 hover:underline cursor-pointer"
                                         >
-                                            <div>{p.name}</div>
+                                            <div>
+                                                {p.name}{" "}
+                                                {p.hide_in_shop && (
+                                                    <span className="ml-1 text-[10px] bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
+                                                        Hidden in Shop
+                                                    </span>
+                                                )}
+                                            </div>
                                             {p.bulk_min_qty && p.bulk_price && (
                                                 <div className="text-[11px] text-emerald-600">
                                                     Bulk: {p.bulk_min_qty}+{" "}
@@ -1055,6 +1081,8 @@ export default function StockPage({ user }) {
                                                             "",
                                                         bulk_price:
                                                             p.bulk_price || "",
+                                                        hide_in_shop:
+                                                            !!p.hide_in_shop,
                                                         image: null,
                                                         images: [],
                                                     });
@@ -1118,7 +1146,6 @@ export default function StockPage({ user }) {
                                 {selectedProduct.description}
                             </p>
                         )}
-
                         <div className="border-t pt-3 space-y-2">
                             <div className="text-xs font-bold text-slate-600">
                                 Price Batches (Same SKU, Different Price)
@@ -1204,7 +1231,6 @@ export default function StockPage({ user }) {
                                 </button>
                             </form>
                         </div>
-
                         <div className="border-t pt-4 flex flex-col items-center gap-4 bg-slate-50 p-4 rounded-2xl">
                             <div
                                 ref={barcodeRef}

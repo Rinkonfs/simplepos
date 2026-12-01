@@ -51,6 +51,7 @@ class ProductController extends Controller
             'bulk_price' => 'nullable|numeric|min:0',
             'image' => 'nullable|image|max:10240',
             'images.*' => 'nullable|image|max:10240',
+            'hide_in_shop' => 'nullable|boolean',
         ]);
 
         $imageUrl = null;
@@ -61,7 +62,7 @@ class ProductController extends Controller
 
         $fields = [
             'category_id', 'vendor_id', 'name', 'description', 'unit', 'cost_price', 'sell_price',
-            'low_stock_alert', 'max_purchase_qty', 'bulk_min_qty', 'bulk_price',
+            'low_stock_alert', 'max_purchase_qty', 'bulk_min_qty', 'bulk_price','hide_in_shop' => $request->boolean('hide_in_shop')
         ];
 
         $existing = Product::where('sku', trim($request->sku))->first();
@@ -141,6 +142,7 @@ class ProductController extends Controller
             'bulk_price' => 'nullable|numeric|min:0',
             'image' => 'nullable|image|max:2048',
             'images.*' => 'nullable|image|max:2048',
+            'hide_in_shop' => 'nullable|boolean',
         ]);
 
         if ($request->hasFile('image')) {
@@ -285,6 +287,7 @@ class ProductController extends Controller
                     'max_purchase_qty' => ($data['max_purchase_qty'] ?? '') !== '' ? $num($data['max_purchase_qty']) : null,
                     'bulk_min_qty' => ($data['bulk_min_qty'] ?? '') !== '' ? $num($data['bulk_min_qty']) : null,
                     'bulk_price' => ($data['bulk_price'] ?? '') !== '' ? $num($data['bulk_price']) : null,
+                    'hide_in_shop' => in_array(strtolower(trim($data['hide_in_shop'] ?? '')), ['1', 'true', 'yes']),
                 ];
 
                 $product = Product::updateOrCreate(['sku' => $sku], $payload);
